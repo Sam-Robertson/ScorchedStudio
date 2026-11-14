@@ -71,7 +71,19 @@ const TAB_LABEL: Record<Tab, string> = {
 };
 
 function AccountingDashboard({ token }: { token: string }) {
-  const [tab, setTab] = useState<Tab>("journal");
+  const [tab, setTabState] = useState<Tab>("journal");
+
+  // Keep the selected tab in the URL (?tab=inbox) so a refresh lands back on it.
+  useEffect(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get("tab");
+    if (fromUrl && fromUrl in TAB_LABEL) setTabState(fromUrl as Tab);
+  }, []);
+  const setTab = useCallback((t: Tab) => {
+    setTabState(t);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", t);
+    window.history.replaceState(window.history.state, "", url);
+  }, []);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
 

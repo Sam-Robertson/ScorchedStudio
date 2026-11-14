@@ -18,7 +18,7 @@ export type Suggestion = {
   template: string;
   targetAccountCode: string | null;
   targetAccountName: string | null;
-  confidence: "exact" | "fuzzy";
+  confidence: "exact" | "fuzzy" | "plaid";
 };
 
 const STOPWORDS = new Set([
@@ -106,4 +106,47 @@ export function suggestFor(name: string | null, merchantName: string | null, ind
 
   const cluster = index.filter((e) => jaccard(tokens, e.tokens) >= FUZZY_THRESHOLD);
   return { ...majorityOutcome(cluster), confidence: "fuzzy" };
+}
+
+// ── Fallback: Plaid's own category ──────────────────────────────────────────
+// A vendor we've never posted before has no history to match, so lean on the
+// personal_finance_category Plaid attaches to every transaction. Only outflows
+// map cleanly to an expense account; deposits stay unguessed (revenue lines
+// depend on what the money was for, which Plaid can't know).
+const PLAID_DETAILED: Record<string, string> = {
+  RENT_AND_UTILITIES_RENT: "6100",
+  RENT_AND_UTILITIES_TELEPHONE: "6400",
+  RENT_AND_UTILITIES_INTERNET_AND_CABLE: "6400",
+  RENT_AND_UTILITIES_GAS_AND_ELECTRICITY: "6400",
+  RENT_AND_UTILITIES_WATER: "6400",
+  RENT_AND_UTILITIES_SEWAGE_AND_WASTE_MANAGEMENT: "6400",
+  GENERAL_SERVICES_INSURANCE: "6700",
+  GENERAL_SERVICES_ACCOUNTING_AND_FINANCIAL_PLANNING: "6800",
+  GENERAL_SERVICES_CONSULTING_AND_LEGAL: "6800",
+  GENERAL_SERVICES_AUTOMOTIVE: "6950",
+  GENERAL_SERVICES_POSTAGE_AND_SHIPPING: "6500",
+  BANK_FEES_ATM_FEES: "6900",
+  BANK_FEES_OVERDRAFT_FEES: "6900",
+  BANK_FEES_OTHER_BANK_FEES: "6900",
+  BANK_FEES_FOREIGN_TRANSACTION_FEES: "6900",
+  BANK_FEES_INTEREST_CHARGE: "6900",
+};
+const PLAID_PRIMARY: Record<string, string> = {
+  FOOD_AND_DRINK: "6850",
+  HOME_IMPROVEMENT: "6500",
+  GENERAL_MERCHANDISE: "6500",
+  TRANSPORTATION: "6950",
+  BANK_FEES: "6900",
+  RENT_AND_UTILITIES: "6400",
+};
+
+export function suggestFromPlaidCategory(
+  category: { primary?: string; detailed?: string } | null | undefined,
+  amount: number,
+  accountNames: Map<string, string>
+): Suggestion | null {
+  if (!category || amount <= 0) return null; // positive = money out (Plaid convention)
+  const code = (category.detailed && PLAID_DETAILED[category.detailed]) || (category.primary && PLAID_PRIMARY[category.primary]);
+  if (!code || !accountNames.has(code)) return null;
+  return { template: "expense", targetAccountCode: code, targetAccountName: accountNames.get(code)!, confidence: "plaid" };
 }

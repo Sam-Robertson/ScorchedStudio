@@ -13,7 +13,7 @@ import { getSupabase } from "@/lib/supabase";
 import { buildLinesForBankRule } from "@/lib/accounting/posting";
 import { classifyUnreviewed } from "@/lib/accounting/classify-job";
 import type { CategorizationRule } from "@/lib/accounting/rules";
-import { buildHistoryIndex, suggestFor } from "@/lib/accounting/suggest";
+import { buildHistoryIndex, suggestFor, suggestFromPlaidCategory } from "@/lib/accounting/suggest";
 
 const CAPEX_SUGGESTION_THRESHOLD = 1000;
 
@@ -36,40 +36,69 @@ export async function GET(req: NextRequest) {
     // categorized something that reads like this before" — match against
     // our own posting history (see lib/accounting/suggest.ts) and pre-fill
     // a best guess. Purely advisory: it fills the form, it never posts.
-    const { data: history, error: historyErr } = await sb
-      .from("bank_transactions")
-      .select("name, merchant_name, categorization_rules!inner(template, accounts(code, name, active))")
-      .eq("status", "posted")
-      .not("rule_id", "is", null)
-      .limit(3000);
-    if (historyErr) console.error("ACCOUNTING_INBOX_HISTORY_ERROR", historyErr);
-
+    // History = every posted transaction, read from its journal entry so
+    // manual Inbox posts (no rule) teach the guesser too, not just rule hits.
+    // Paged because Supabase caps a single select at 1,000 rows.
     type HistoryRow = {
       name: string | null;
       merchant_name: string | null;
-      categorization_rules: { template: string; accounts: { code: string; name: string; active: boolean } | null } | null;
+      bank_accounts: { accounts: { code: string } | null } | null;
+      journal_entries: { template: string | null; journal_lines: { amount: number; accounts: { code: string; name: string; active: boolean } | null }[] } | null;
     };
+    const history: HistoryRow[] = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data: page, error: historyErr } = await sb
+        .from("bank_transactions")
+        .select("name, merchant_name, bank_accounts(accounts(code)), journal_entries!inner(template, journal_lines(amount, accounts(code, name, active)))")
+        .eq("status", "posted")
+        .order("date", { ascending: false })
+        .range(from, from + 999);
+      if (historyErr) { console.error("ACCOUNTING_INBOX_HISTORY_ERROR", historyErr); break; }
+      history.push(...((page ?? []) as unknown as HistoryRow[]));
+      if (!page || page.length < 1000) break;
+    }
+
     const historyIndex = buildHistoryIndex(
-      ((history ?? []) as unknown as HistoryRow[])
-        .filter((h) => h.categorization_rules && (h.categorization_rules.accounts?.active ?? true))
-        .map((h) => ({
+      history.flatMap((h) => {
+        const je = h.journal_entries;
+        if (!je?.template || je.template === "inbox" || je.template === "ignore") return [];
+        // The target is whichever line isn't the bank account the money moved through.
+        const srcCode = h.bank_accounts?.accounts?.code;
+        const other = je.journal_lines.find((l) => l.accounts && l.accounts.code !== srcCode)?.accounts ?? null;
+        const needsTarget = ["expense", "card_payoff", "transfer", "loan_proceeds"].includes(je.template);
+        if (needsTarget && other && !other.active) return [];
+        return [{
           name: h.name,
           merchantName: h.merchant_name,
-          template: h.categorization_rules!.template,
-          targetAccountCode: h.categorization_rules!.accounts?.code ?? null,
-          targetAccountName: h.categorization_rules!.accounts?.name ?? null,
-        }))
+          template: je.template,
+          targetAccountCode: needsTarget ? other?.code ?? null : null,
+          targetAccountName: needsTarget ? other?.name ?? null : null,
+        }];
+      })
     );
+
+    const { data: accts } = await sb.from("accounts").select("code, name").eq("active", true);
+    const accountNames = new Map((accts ?? []).map((a) => [a.code as string, a.name as string]));
 
     // §6 priority-90 heuristic: any large debit at a merchant no rule
     // recognized is a candidate fixed-asset purchase worth a second look —
     // this is a UI hint, not an auto-applied template (fixed_assets register
     // creation for `capex` lands in Phase 4).
-    const withHints = (data ?? []).map((t) => ({
-      ...t,
-      suggestCapex: !t.categorization_rules && t.amount >= CAPEX_SUGGESTION_THRESHOLD,
-      historySuggestion: t.categorization_rules ? null : suggestFor(t.name, t.merchant_name, historyIndex),
-    }));
+    const withHints = (data ?? []).map((t) => {
+      // An "inbox" rule only says "a human decides"; still offer a guess for those.
+      const guessable = !t.categorization_rules || t.categorization_rules.template === "inbox";
+      const plaidCategory = (t.raw as { personal_finance_category?: { primary?: string; detailed?: string } } | null)?.personal_finance_category;
+      const historySuggestion = guessable
+        ? suggestFor(t.name, t.merchant_name, historyIndex) ?? suggestFromPlaidCategory(plaidCategory, t.amount, accountNames)
+        : null;
+      return {
+        ...t,
+        // A vendor we've already posted the same way before isn't a mystery
+        // equipment purchase, so drop the hint when history recognises it.
+        suggestCapex: !t.categorization_rules && t.amount >= CAPEX_SUGGESTION_THRESHOLD && historySuggestion?.confidence !== "exact",
+        historySuggestion,
+      };
+    });
 
     return Response.json({ transactions: withHints });
   } catch (err) {
