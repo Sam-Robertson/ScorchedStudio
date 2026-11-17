@@ -132,3 +132,11 @@ test("a special date closes the day, opens it with its own hours, or leaves the 
   assert.deepEqual(resolveDayHours(holiday, weekday), holiday);
   assert.deepEqual(resolveDayHours(holiday, null), holiday);
 });
+
+test("SLC takes no bookings before its first bookable day", async () => {
+  const { isBeforeFirstBookableDate } = await import("./booking-rules.ts");
+  assert.equal(isBeforeFirstBookableDate("2026-12-20", "slc"), true);
+  assert.equal(isBeforeFirstBookableDate("2026-12-21", "slc"), false);
+  assert.equal(isBeforeFirstBookableDate("2027-01-05", "slc"), false);
+  assert.equal(isBeforeFirstBookableDate("2026-11-18", "orem"), false);
+});

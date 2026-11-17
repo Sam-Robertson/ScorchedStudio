@@ -158,3 +158,15 @@ export function resolveDayHours(special: SpecialDay | undefined, weekday: OpenHo
   }
   return null;
 }
+
+// A location that has not opened yet can be bookable for future dates only.
+// Dates before its first bookable day return no slots, so customers can book
+// ahead without being able to pick a day the studio is not running.
+export const FIRST_BOOKABLE_DATE: Partial<Record<"orem" | "slc", string>> = {
+  slc: "2026-12-21",
+};
+
+export function isBeforeFirstBookableDate(dateStr: string, location: "orem" | "slc"): boolean {
+  const first = FIRST_BOOKABLE_DATE[location];
+  return first !== undefined && dateStr < first;
+}

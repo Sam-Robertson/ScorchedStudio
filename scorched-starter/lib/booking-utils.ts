@@ -7,7 +7,7 @@ export const MAX_CAPACITY = 20;
 // Defined in booking-rules so client components and tests can read them
 // without pulling in this file's Supabase import.
 export { MAX_PARTY_SIZE, PRICE_PER_PERSON, PRICE_PER_PERSON_CENTS } from "@/lib/booking-rules";
-import { resolveDayHours, type SpecialDay } from "@/lib/booking-rules";
+import { isBeforeFirstBookableDate, resolveDayHours, type SpecialDay } from "@/lib/booking-rules";
 
 // Fixed, not admin-configurable.
 export const SESSION_LENGTH_MINUTES = 90;
@@ -116,6 +116,8 @@ export function generateSlots(openTime: string, closeTime: string, intervalMin: 
 // `location` defaults to "orem" so callers that haven't been updated yet
 // keep today's single-location behavior exactly.
 export async function getSlotsForDate(dateStr: string, location: LocationKey = "orem"): Promise<string[]> {
+  if (isBeforeFirstBookableDate(dateStr, location)) return [];
+
   const special = (await getSpecialDates()).get(dateStr);
 
   // Use noon local time to avoid timezone edge cases
