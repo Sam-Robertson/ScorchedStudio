@@ -9,7 +9,7 @@ import { getLocationOptions, type LocationOption } from "@/lib/locations";
 export const metadata = {
   title: "Group Events & Pricing | Scorched Studio",
   description:
-    "Group pricing for church groups, youth groups, team offsites, birthdays, and more. Contact us to reserve your spot.",
+    "Group pricing for team offsites, birthdays, youth and church groups, and more. Contact us to reserve your spot.",
 };
 
 // The studio picker on the contact form lists admin-managed locations.
@@ -35,11 +35,11 @@ function Intro() {
 
         <div className="mt-14 md:mt-16 mx-auto max-w-5xl grid grid-cols-1 gap-12 md:grid-cols-3 md:gap-16">
           <Feature
-            title="Youth & Church Groups"
-            svg="/illustrations/angel.svg"
-            alt="Youth group icon"
+            title="Teams & Offsites"
+            svg="/illustrations/group.svg"
+            alt="Teams icon"
           >
-            Great for weeknight youth nights, small groups, or church activities.
+            Creative, low-pressure team time. We handle setup and cleanup so you can just build.
           </Feature>
 
           <Feature
@@ -51,11 +51,11 @@ function Intro() {
           </Feature>
 
           <Feature
-            title="Teams & Offsites"
-            svg="/illustrations/group.svg"
-            alt="Teams icon"
+            title="Youth & Church Groups"
+            svg="/illustrations/angel.svg"
+            alt="Youth group icon"
           >
-            Creative, low-pressure team time. We handle setup and cleanup so you can just build.
+            Great for weeknight youth nights, small groups, or church activities.
           </Feature>
         </div>
       </Container>
