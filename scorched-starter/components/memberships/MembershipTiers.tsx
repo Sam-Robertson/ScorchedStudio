@@ -31,6 +31,7 @@ export default function MembershipTiers({
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [promoCode, setPromoCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requiresLogin, setRequiresLogin] = useState(false);
@@ -79,6 +80,7 @@ export default function MembershipTiers({
           interval,
           firstName: firstName.trim(),
           lastName: lastName.trim(),
+          ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
           ...(signedInAs ? {} : { email: email.trim(), password }),
         }),
       });
@@ -206,6 +208,20 @@ export default function MembershipTiers({
                 </div>
               </div>
             )}
+
+            <div className="sm:max-w-xs">
+              <label className="block text-sm font-medium mb-1">
+                Promo code <span className="font-normal text-neutral-400">(optional)</span>
+              </label>
+              <input
+                className={`${inputCls} uppercase`}
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value)}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+              />
+            </div>
 
             <button
               type="submit"

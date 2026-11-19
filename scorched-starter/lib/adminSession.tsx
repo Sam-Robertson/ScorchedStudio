@@ -13,6 +13,8 @@ export type AdminSessionValue = {
   token: string;
   role: Role;
   location: LocationKey | null;
+  // True for a location's manager login (see lib/admin-session.ts).
+  manager: boolean;
 };
 
 const AdminSessionContext = createContext<AdminSessionValue | null>(null);

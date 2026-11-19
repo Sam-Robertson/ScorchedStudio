@@ -8,6 +8,7 @@ import {
   handleSubscriptionSync,
 } from "@/lib/membership-webhooks";
 import { handleCourseCheckoutCompleted } from "@/lib/course-webhooks";
+import { recordEmployeeCodeUse } from "@/lib/employee-codes";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
@@ -45,6 +46,14 @@ export async function POST(req: NextRequest) {
       // mismatch, or no cohort_id metadata), so it's safe to call both.
       await handleCheckoutSessionCompleted(session);
       await handleCourseCheckoutCompleted(session);
+      // Employee code bonuses run last and only log on failure. A 500 here
+      // would make Stripe replay the enrollment and membership grants above
+      // (and their customer emails) just to retry a bonus row.
+      try {
+        await recordEmployeeCodeUse(session);
+      } catch (err) {
+        console.error("EMPLOYEE_CODE_BONUS_ERROR", session.id, err);
+      }
     } else if (
       event.type === "customer.subscription.updated" ||
       event.type === "customer.subscription.deleted"

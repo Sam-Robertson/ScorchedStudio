@@ -1,6 +1,7 @@
 // lib/locations.ts — server-only data layer for the locations table
 import { getSupabase } from "@/lib/supabase";
-import { hashPassword, verifyPassword, type LocationKey } from "@/lib/admin-session";
+import { NextRequest } from "next/server";
+import { hashPassword, requireManager, verifyPassword, type LocationKey, type Session } from "@/lib/admin-session";
 import { todayInDenverYmd } from "@/lib/timezone";
 
 export type LocationRecord = {
@@ -17,6 +18,12 @@ export type LocationRecord = {
   // location land here; CONTACT_TO is the fallback when it is unset.
   email: string | null;
   opening_estimate: string | null;
+  // Employee discount codes (supabase-employee-codes-setup.sql). Optional so
+  // reads keep working before that SQL has run.
+  manager_staff_id?: string | null;
+  manager_password_hash?: string | null;
+  manager_password_salt?: string | null;
+  employee_code_bonus_pct?: number | string | null;
   created_at: string;
   updated_at: string;
 };
@@ -164,6 +171,26 @@ export async function matchLocationPassword(password: string): Promise<LocationK
     }
   }
   return null;
+}
+
+export async function matchManagerPassword(password: string): Promise<LocationKey | null> {
+  const locations = await getLocations();
+  for (const loc of locations) {
+    if (!loc.manager_staff_id || !loc.manager_password_hash || !loc.manager_password_salt) continue;
+    if (verifyPassword(password, loc.manager_password_hash, loc.manager_password_salt)) {
+      return loc.key;
+    }
+  }
+  return null;
+}
+
+// requireManager() plus a live check that this location still has a manager
+// with a password, so removing a manager cuts off their open sessions too.
+export async function requireActiveManager(req: NextRequest): Promise<Session | null> {
+  const session = requireManager(req);
+  if (!session || session.role === "admin") return session;
+  const loc = await getLocationByKey(session.location!).catch(() => null);
+  return loc?.manager_staff_id && loc.manager_password_hash ? session : null;
 }
 
 export async function setLocationPassword(key: string, password: string): Promise<void> {

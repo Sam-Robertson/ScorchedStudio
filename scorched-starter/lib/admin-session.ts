@@ -15,6 +15,10 @@ export type LocationKey = "orem" | "slc";
 export type Session = {
   role: Role;
   location: LocationKey | null; // null for admin (all locations); set for location-tier
+  // A location's manager signs in with their own password and gets a normal
+  // location-tier session plus this flag. Kept as a flag rather than a third
+  // role so every existing `role === "location"` scoping check still applies.
+  manager?: boolean;
 };
 
 type Payload = Session & { exp: number };
@@ -29,8 +33,12 @@ function secret(): string {
   return s;
 }
 
-export function signSession(session: Session): string {
-  const payload: Payload = { ...session, exp: Date.now() + SESSION_TTL_MS };
+// A manager login can create discount codes, so it expires after a shift
+// rather than living for months on a shared counter device.
+export const MANAGER_SESSION_TTL_MS = 1000 * 60 * 60 * 12;
+
+export function signSession(session: Session, ttlMs: number = SESSION_TTL_MS): string {
+  const payload: Payload = { ...session, exp: Date.now() + ttlMs };
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = createHmac("sha256", secret()).update(body).digest("base64url");
   return `${body}.${sig}`;
@@ -55,7 +63,11 @@ export function verifySessionToken(token: string): Session | null {
   if (typeof payload.exp !== "number" || payload.exp < Date.now()) return null;
   if (payload.role !== "admin" && payload.role !== "location") return null;
 
-  return { role: payload.role, location: payload.location ?? null };
+  return {
+    role: payload.role,
+    location: payload.location ?? null,
+    manager: payload.role === "location" && payload.manager === true,
+  };
 }
 
 function tokenFromRequest(req: NextRequest): string | null {
@@ -75,6 +87,15 @@ export function requireAdmin(req: NextRequest): Session | null {
   const session = getSession(req);
   if (!session || session.role !== "admin") return null;
   return session;
+}
+
+// Staff codes: the full admin, or a location's manager (scoped to that
+// location by the caller through session.location).
+export function requireManager(req: NextRequest): Session | null {
+  const session = getSession(req);
+  if (!session) return null;
+  if (session.role === "admin") return session;
+  return session.manager && session.location ? session : null;
 }
 
 // The 4 In Studio routes (bookings, waivers, print-jobs, equipment-reports):

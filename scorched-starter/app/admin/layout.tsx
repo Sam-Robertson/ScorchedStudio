@@ -36,6 +36,7 @@ import {
   Printer,
   Search,
   Share2,
+  Tag,
   Users,
   X,
 } from "lucide-react";
@@ -48,7 +49,14 @@ const IN_STUDIO_NAV = [
   { href: "/admin/print-queue", label: "Print Queue",  icon: Printer },
   { href: "/admin/requests",    label: "Requests",     icon: AlertTriangle },
   { href: "/admin/memberships", label: "Memberships",  icon: Users },
+  // Shown to the full admin and to a location's manager login only; the
+  // shared counter login never sees it (filtered in inStudioNav below).
+  { href: "/admin/staff-codes", label: "Staff codes",  icon: Tag, managerOnly: true },
 ];
+
+function inStudioNav(role: Role, manager: boolean) {
+  return IN_STUDIO_NAV.filter((item) => !("managerOnly" in item && item.managerOnly) || role === "admin" || manager);
+}
 
 // Grouped so the sidebar stays short. Every group's parent href is a real page,
 // so clicking the group name goes somewhere rather than only toggling.
@@ -93,8 +101,8 @@ const IN_STUDIO_PATHS = IN_STUDIO_NAV.map((item) => item.href);
 
 // Every page the search palette can jump to, for this role. Group parents are
 // listed too (they are real pages) unless a child already has the same href.
-function searchablePages(role: Role): SearchablePage[] {
-  const pages: SearchablePage[] = IN_STUDIO_NAV.map((item) => ({ ...item, section: "In Studio" }));
+function searchablePages(role: Role, manager: boolean): SearchablePage[] {
+  const pages: SearchablePage[] = inStudioNav(role, manager).map(({ href, label, icon }) => ({ href, label, icon, section: "In Studio" }));
   if (role !== "admin") return pages;
   for (const item of ADMIN_NAV) {
     const children = item.children ?? [];
@@ -321,6 +329,7 @@ function NavGroup({
 function SidebarContent({
   pathname,
   role,
+  manager,
   location,
   onLogout,
   onNavClick,
@@ -329,6 +338,7 @@ function SidebarContent({
 }: {
   pathname: string | null;
   role: Role;
+  manager: boolean;
   location: LocationKey | null;
   onLogout: () => void;
   onNavClick?: () => void;
@@ -344,7 +354,7 @@ function SidebarContent({
           Scorched Studio
         </p>
         <p className={clsx(vulfMono.className, "text-[10px] uppercase tracking-widest text-neutral-400 mt-0.5")}>
-          {location ? LOCATION_NAME[location] : "Admin"}
+          {location ? `${LOCATION_NAME[location]}${manager ? " · Manager" : ""}` : "Admin"}
         </p>
         <Link
           href="/"
@@ -366,8 +376,8 @@ function SidebarContent({
           In Studio
         </p>
         <div className="space-y-0.5 mb-4">
-          {IN_STUDIO_NAV.map((item) => (
-            <NavItem key={item.href} {...item} pathname={pathname} onClick={onNavClick} />
+          {inStudioNav(role, manager).map(({ href, label, icon }) => (
+            <NavItem key={href} href={href} label={label} icon={icon} pathname={pathname} onClick={onNavClick} />
           ))}
         </div>
 
@@ -413,11 +423,13 @@ function SidebarContent({
 function AdminShell({
   children,
   role,
+  manager,
   location,
   onLogout,
 }: {
   children: React.ReactNode;
   role: Role;
+  manager: boolean;
   location: LocationKey | null;
   onLogout: () => void;
 }) {
@@ -431,7 +443,7 @@ function AdminShell({
   }, []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   useAdminSearchHotkey(openSearch);
-  const pages = useMemo(() => searchablePages(role), [role]);
+  const pages = useMemo(() => searchablePages(role, manager), [role, manager]);
 
   // Close drawer on route change
   useEffect(() => { setDrawerOpen(false); }, [pathname]);
@@ -451,7 +463,7 @@ function AdminShell({
       {/* ── Desktop sidebar — full height: the public header hides on /admin,
           so there's no offset to leave room for. */}
       <aside className="hidden md:flex flex-col fixed top-0 left-0 h-screen w-56 bg-white border-r border-black/10 z-30 overflow-hidden">
-        <SidebarContent pathname={pathname} role={role} location={location} onLogout={onLogout} onSearch={openSearch} flyout />
+        <SidebarContent pathname={pathname} role={role} manager={manager} location={location} onLogout={onLogout} onSearch={openSearch} flyout />
       </aside>
 
       {/* ── Mobile top bar */}
@@ -498,6 +510,7 @@ function AdminShell({
               <SidebarContent
                 pathname={pathname}
                 role={role}
+                manager={manager}
                 location={location}
                 onLogout={onLogout}
                 onNavClick={() => setDrawerOpen(false)}
@@ -531,6 +544,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [token, setToken] = useState<string | null>(null);
   const [role, setRole] = useState<Role>("admin");
   const [location, setLocation] = useState<LocationKey | null>(null);
+  const [manager, setManager] = useState(false);
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
   const [authError, setAuthError] = useState("");
@@ -549,6 +563,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           setToken(saved);
           setRole(session.role);
           setLocation(session.location);
+          setManager(!!session.manager);
           setAuthed(true);
         } else {
           clearAdminToken();
@@ -577,6 +592,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     setToken(session.token);
     setRole(session.role);
     setLocation(session.location);
+    setManager(!!session.manager);
     setAuthed(true);
     setAuthLoading(false);
   }
@@ -629,8 +645,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }
 
   return (
-    <AdminSessionProvider value={{ token: token!, role, location }}>
-      <AdminShell role={role} location={location} onLogout={handleLogout}>
+    <AdminSessionProvider value={{ token: token!, role, location, manager }}>
+      <AdminShell role={role} manager={manager} location={location} onLogout={handleLogout}>
         {children}
       </AdminShell>
     </AdminSessionProvider>

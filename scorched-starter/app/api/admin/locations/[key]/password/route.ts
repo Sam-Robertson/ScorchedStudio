@@ -2,7 +2,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-session";
-import { setLocationPassword } from "@/lib/locations";
+import { matchManagerPassword, setLocationPassword } from "@/lib/locations";
 
 const schema = z.object({ password: z.string().min(6, "Password must be at least 6 characters") });
 
@@ -16,6 +16,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ key
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     return Response.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
+  }
+
+  // Manager passwords are checked first at login, so a counter password
+  // equal to one would sign counter staff in as that manager.
+  if (await matchManagerPassword(parsed.data.password).catch(() => null)) {
+    return Response.json({ error: "That password is already a manager login. Pick another." }, { status: 400 });
   }
 
   try {

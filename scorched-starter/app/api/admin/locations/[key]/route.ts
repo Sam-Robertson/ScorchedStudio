@@ -29,9 +29,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ ke
 
   try {
     const location = await updateLocation(key, parsed.data);
-    const { password_hash, password_salt, ...rest } = location;
+    const { password_hash, password_salt, manager_password_hash, manager_password_salt, ...rest } = location;
     void password_hash;
     void password_salt;
+    void manager_password_hash;
+    void manager_password_salt;
     return Response.json({ ...rest, has_password: !!password_hash });
   } catch (err) {
     console.error("ADMIN_LOCATION_PATCH_ERROR", err);
