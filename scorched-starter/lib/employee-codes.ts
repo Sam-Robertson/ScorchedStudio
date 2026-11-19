@@ -14,7 +14,7 @@ import Stripe from "stripe";
 import { getSupabase } from "@/lib/supabase";
 import { getEnrollmentByCheckoutSession } from "@/lib/courses";
 import type { LocationKey } from "@/lib/admin-session";
-import { bonusCentsFor, type DiscountType } from "@/lib/employee-code-rules";
+import { bonusCentsFor, bonusRuleFrom, type BonusRule, type BonusType, type DiscountType } from "@/lib/employee-code-rules";
 
 export { DISCOUNT_LIMITS, isValidCode, normalizeCode } from "@/lib/employee-code-rules";
 
@@ -30,6 +30,9 @@ export type EmployeeCodeRecord = {
   discount_type: DiscountType;
   discount_value: number;
   bonus_pct: number;
+  // Missing until supabase-employee-code-flat-bonus.sql has run.
+  bonus_type?: BonusType;
+  bonus_amount_cents?: number;
   stripe_coupon_id: string;
   stripe_promotion_code_id: string;
   active: boolean;
@@ -67,7 +70,7 @@ export async function createEmployeeCode(input: {
   code: string;
   discountType: DiscountType;
   discountValue: number;
-  bonusPct: number;
+  bonus: BonusRule;
   createdBy: string;
 }): Promise<EmployeeCodeRecord> {
   const supabase = getSupabase();
@@ -109,7 +112,9 @@ export async function createEmployeeCode(input: {
       code: input.code,
       discount_type: input.discountType,
       discount_value: input.discountValue,
-      bonus_pct: input.bonusPct,
+      bonus_type: input.bonus.type,
+      bonus_pct: input.bonus.type === "percent" ? input.bonus.pct : 0,
+      bonus_amount_cents: input.bonus.type === "amount" ? input.bonus.amountCents : 0,
       stripe_coupon_id: coupon.id,
       stripe_promotion_code_id: promo.id,
       created_by: input.createdBy,
@@ -190,7 +195,7 @@ export async function recordEmployeeCodeUse(session: Stripe.Checkout.Session): P
         customer_email: (session.customer_details?.email ?? session.customer_email ?? null)?.toLowerCase() ?? null,
         amount_paid_cents: amountPaid,
         discount_cents: session.total_details?.amount_discount ?? 0,
-        bonus_cents: bonusCentsFor(amountPaid, Number(code.bonus_pct)),
+        bonus_cents: bonusCentsFor(amountPaid, bonusRuleFrom(code)),
       },
       { onConflict: "stripe_checkout_session_id", ignoreDuplicates: true }
     );

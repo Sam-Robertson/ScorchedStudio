@@ -1,13 +1,14 @@
 "use client";
 
 // Employee discount codes and the bonuses they earn. The full admin sets up
-// managers and bonus rates and marks bonuses paid; a location's manager login
+// bonus rates (managers are set on the Locations page) and marks bonuses paid; a location's manager login
 // creates codes for its own staff and can see their bonuses.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { vulfMono } from "@/app/fonts";
 import { useAdminSession } from "@/lib/adminSession";
 import { formatDenverDate, todayInDenverYmd } from "@/lib/timezone";
+import { describeBonus, type BonusRule, type BonusType } from "@/lib/employee-code-rules";
 
 type LocationKey = "orem" | "slc";
 type Staff = { id: string; name: string; location: LocationKey | null };
@@ -19,7 +20,7 @@ type Code = {
   code: string;
   discount_type: "percent" | "amount";
   discount_value: number;
-  bonus_pct: number;
+  bonus: BonusRule;
   active: boolean;
   created_at: string;
   uses: number;
@@ -31,7 +32,7 @@ type Loc = {
   manager_staff_id: string | null;
   manager_name: string | null;
   has_manager_password: boolean;
-  bonus_pct: number;
+  bonus: BonusRule;
 };
 type Overview = {
   role: "admin" | "location";
@@ -71,6 +72,51 @@ function fmtCents(cents: number): string {
 
 function describe(c: Pick<Code, "discount_type" | "discount_value">): string {
   return c.discount_type === "percent" ? `${c.discount_value}% off` : `${fmtCents(c.discount_value)} off`;
+}
+
+// What the bonus input shows: a percent, or dollars for a flat amount.
+function bonusInputValue(rule: BonusRule): string {
+  return rule.type === "amount" ? String(rule.amountCents / 100) : String(rule.pct);
+}
+
+// What the API takes: a percent, or cents for a flat amount.
+function bonusApiValue(type: BonusType, input: string): number | null {
+  const n = Number(input);
+  if (input.trim() === "" || Number.isNaN(n) || n < 0) return null;
+  return type === "amount" ? Math.round(n * 100) : n;
+}
+
+function BonusInput({
+  type,
+  value,
+  onType,
+  onValue,
+  placeholder,
+}: {
+  type: BonusType;
+  value: string;
+  onType: (t: BonusType) => void;
+  onValue: (v: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <div className="flex gap-2">
+      <select className={`${inputCls} max-w-[9rem]`} value={type} onChange={(e) => onType(e.target.value as BonusType)}>
+        <option value="percent">% of sale</option>
+        <option value="amount">$ per sale</option>
+      </select>
+      <input
+        type="number"
+        min={0}
+        max={type === "percent" ? 100 : 500}
+        step={type === "percent" ? 0.5 : 0.01}
+        className={inputCls}
+        value={value}
+        onChange={(e) => onValue(e.target.value)}
+        placeholder={placeholder}
+      />
+    </div>
+  );
 }
 
 function daysAgoYmd(days: number): string {
@@ -165,12 +211,12 @@ function SetupSection({
 
   return (
     <div className="space-y-6">
-      <h2 className="text-lg font-semibold">Managers and bonus rates</h2>
+      <h2 className="text-lg font-semibold">Bonuses by location</h2>
       {message && <p className="text-sm text-neutral-600">{message}</p>}
 
       <div className="grid gap-4 md:grid-cols-2">
         {overview.locations.map((loc) => (
-          <LocationSetupCard key={loc.key} loc={loc} staff={overview.staff} onPatch={patch} />
+          <LocationSetupCard key={loc.key} loc={loc} onPatch={patch} />
         ))}
       </div>
 
@@ -207,86 +253,50 @@ function SetupSection({
 
 function LocationSetupCard({
   loc,
-  staff,
   onPatch,
 }: {
   loc: Loc;
-  staff: Staff[];
   onPatch: (body: object, ok: string) => Promise<boolean>;
 }) {
-  const [managerId, setManagerId] = useState(loc.manager_staff_id ?? "");
-  const [password, setPassword] = useState("");
-  const [bonus, setBonus] = useState(String(loc.bonus_pct));
+  const [bonusType, setBonusType] = useState<BonusType>(loc.bonus.type);
+  const [bonus, setBonus] = useState(bonusInputValue(loc.bonus));
   const [saving, setSaving] = useState(false);
-  const here = staff.filter((s) => s.location === loc.key);
 
-  useEffect(() => setManagerId(loc.manager_staff_id ?? ""), [loc.manager_staff_id]);
-  useEffect(() => setBonus(String(loc.bonus_pct)), [loc.bonus_pct]);
+  useEffect(() => {
+    setBonusType(loc.bonus.type);
+    setBonus(bonusInputValue(loc.bonus));
+  }, [loc.bonus.type, loc.bonus.pct, loc.bonus.amountCents]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save() {
     setSaving(true);
     const body: Record<string, unknown> = { type: "location", key: loc.key };
-    if (managerId !== (loc.manager_staff_id ?? "")) body.managerStaffId = managerId || null;
-    if (password) body.managerPassword = password;
-    const pct = Number(bonus);
-    if (bonus.trim() !== "" && !Number.isNaN(pct) && pct !== loc.bonus_pct) body.bonusPct = pct;
-    const ok = await onPatch(body, `${loc.name} saved.`);
-    if (ok) setPassword("");
+    const value = bonusApiValue(bonusType, bonus);
+    const current = loc.bonus.type === "amount" ? loc.bonus.amountCents : loc.bonus.pct;
+    if (value !== null && (bonusType !== loc.bonus.type || value !== current)) {
+      body.bonusType = bonusType;
+      body.bonusValue = value;
+    }
+    if (Object.keys(body).length > 2) await onPatch(body, `${loc.name} bonus saved.`);
     setSaving(false);
   }
-
-  const needsPassword = !!managerId && !loc.has_manager_password && !password;
 
   return (
     <div className="rounded-xl border border-black/10 bg-white p-4 space-y-3">
       <p className="font-semibold">{loc.name}</p>
+      <p className="text-xs text-neutral-500">
+        Manager: {loc.manager_name ?? "none"}. Set the manager and their login on the Locations page.
+      </p>
       <div>
-        <label className="block text-xs font-medium text-neutral-600 mb-1">Manager</label>
-        <select className={inputCls} value={managerId} onChange={(e) => setManagerId(e.target.value)}>
-          <option value="">No manager</option>
-          {here.map((s) => (
-            <option key={s.id} value={s.id}>{s.name}</option>
-          ))}
-        </select>
-        {here.length === 0 && (
-          <p className="text-xs text-neutral-400 mt-1">No employees assigned here yet. Assign them below.</p>
-        )}
+        <label className="block text-xs font-medium text-neutral-600 mb-1">Employee bonus per sale</label>
+        <BonusInput type={bonusType} value={bonus} onType={setBonusType} onValue={setBonus} />
+        <p className="text-xs text-neutral-400 mt-1">
+          A percent of what the customer pays, or a flat dollar amount per sale (never more than the customer paid).
+          Applies to new codes made at this location. Existing codes keep their bonus.
+        </p>
       </div>
-      {managerId && (
-        <div>
-          <label className="block text-xs font-medium text-neutral-600 mb-1">
-            Manager password {loc.has_manager_password && <span className="text-neutral-400">(set; type to replace)</span>}
-          </label>
-          <input
-            type="password"
-            className={inputCls}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 8 characters"
-            autoComplete="new-password"
-          />
-          <p className="text-xs text-neutral-400 mt-1">
-            Separate from the counter password, which stays as it is for everyone else.
-          </p>
-        </div>
-      )}
-      <div>
-        <label className="block text-xs font-medium text-neutral-600 mb-1">Bonus, % of what the customer pays</label>
-        <input
-          type="number"
-          min={0}
-          max={100}
-          step={0.5}
-          className={inputCls}
-          value={bonus}
-          onChange={(e) => setBonus(e.target.value)}
-        />
-        <p className="text-xs text-neutral-400 mt-1">Applies to new codes made at this location. Existing codes keep their rate.</p>
-      </div>
-      <button className={btnCls} onClick={save} disabled={saving || needsPassword}>
+      <button className={btnCls} onClick={save} disabled={saving}>
         {saving ? "Saving…" : "Save"}
       </button>
-      {needsPassword && <p className="text-xs text-amber-700">Set a password so the manager can log in.</p>}
     </div>
   );
 }
@@ -309,13 +319,15 @@ function CodesSection({
   const [codeTouched, setCodeTouched] = useState(false);
   const [discountType, setDiscountType] = useState<"percent" | "amount">("percent");
   const [discountValue, setDiscountValue] = useState("10");
-  const [bonusPct, setBonusPct] = useState("");
+  const [bonusType, setBonusType] = useState<BonusType>("percent");
+  const [bonusValue, setBonusValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [showInactive, setShowInactive] = useState(false);
 
   const selected = eligible.find((s) => s.id === staffId);
-  const locationRate = overview.locations.find((l) => l.key === selected?.location)?.bonus_pct ?? 0;
+  const selectedLoc = overview.locations.find((l) => l.key === selected?.location) ?? (overview.role === "admin" ? undefined : overview.locations[0]);
+  const locationBonus: BonusRule = selectedLoc?.bonus ?? { type: "percent", pct: 0, amountCents: 0 };
 
   // Suggest FIRSTNAME + value (e.g. MAYA10) until the code is edited by hand.
   useEffect(() => {
@@ -339,7 +351,11 @@ function CodesSection({
       discountType,
       discountValue: discountType === "percent" ? Math.round(raw) : Math.round(raw * 100),
     };
-    if (isAdmin && bonusPct.trim() !== "") body.bonusPct = Number(bonusPct);
+    const bonusOverride = isAdmin ? bonusApiValue(bonusType, bonusValue) : null;
+    if (bonusOverride !== null) {
+      body.bonusType = bonusType;
+      body.bonusValue = bonusOverride;
+    }
     const res = await fetch("/api/admin/staff-codes", { method: "POST", headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
     setSaving(false);
@@ -351,7 +367,7 @@ function CodesSection({
     setCode("");
     setCodeTouched(false);
     setStaffId("");
-    setBonusPct("");
+    setBonusValue("");
     onChange();
   }
 
@@ -423,18 +439,22 @@ function CodesSection({
           <div>
             <label className="block text-xs font-medium text-neutral-600 mb-1">Employee bonus</label>
             {isAdmin ? (
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step={0.5}
-                className={inputCls}
-                value={bonusPct}
-                onChange={(e) => setBonusPct(e.target.value)}
-                placeholder={`${locationRate}% (location rate)`}
-              />
+              <>
+                <BonusInput
+                  type={bonusType}
+                  value={bonusValue}
+                  onType={setBonusType}
+                  onValue={setBonusValue}
+                  placeholder={selected ? `${describeBonus(locationBonus)} (location)` : "Location's bonus"}
+                />
+                <p className="text-xs text-neutral-400 mt-1">Leave blank to use the location&apos;s bonus.</p>
+              </>
             ) : (
-              <p className="text-sm text-neutral-700 py-2">{locationRate}% of what the customer pays</p>
+              <p className="text-sm text-neutral-700 py-2">
+                {locationBonus.type === "amount"
+                  ? `${describeBonus(locationBonus)} per sale`
+                  : `${describeBonus(locationBonus)} of what the customer pays`}
+              </p>
             )}
           </div>
         </div>
@@ -457,7 +477,7 @@ function CodesSection({
                 <p className={`${vulfMono.className} text-sm font-semibold text-neutral-900`}>{c.code}</p>
                 <p className="text-xs text-neutral-500">
                   {c.staff_name}
-                  {overview.role === "admin" ? ` · ${LOCATION_NAME[c.location]}` : ""} · {describe(c)} · {c.bonus_pct}% bonus
+                  {overview.role === "admin" ? ` · ${LOCATION_NAME[c.location]}` : ""} · {describe(c)} · {describeBonus(c.bonus)} bonus
                 </p>
               </div>
               <div className="flex items-center gap-4">

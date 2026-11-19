@@ -18,7 +18,9 @@ const schema = z.discriminatedUnion("type", [
     key: z.enum(["orem", "slc"]),
     managerStaffId: z.string().uuid().nullable().optional(),
     managerPassword: z.string().min(8).max(200).optional(),
-    bonusPct: z.number().min(0).max(100).optional(),
+    // Percent, or cents for a flat amount per sale.
+    bonusType: z.enum(["percent", "amount"]).optional(),
+    bonusValue: z.number().min(0).max(50000).optional(),
   }),
 ]);
 
@@ -77,7 +79,14 @@ export async function PATCH(req: NextRequest) {
     patch.manager_password_salt = salt;
   }
 
-  if (body.bonusPct !== undefined) patch.employee_code_bonus_pct = body.bonusPct;
+  if (body.bonusType && body.bonusValue !== undefined) {
+    if (body.bonusType === "percent" && body.bonusValue > 100) {
+      return Response.json({ error: "A percent bonus can't be over 100%." }, { status: 400 });
+    }
+    patch.employee_code_bonus_type = body.bonusType;
+    patch.employee_code_bonus_pct = body.bonusType === "percent" ? body.bonusValue : 0;
+    patch.employee_code_bonus_amount_cents = body.bonusType === "amount" ? Math.round(body.bonusValue) : 0;
+  }
 
   const { error } = await supabase.from("locations").update(patch).eq("key", body.key);
   if (error) {

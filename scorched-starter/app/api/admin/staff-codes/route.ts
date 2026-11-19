@@ -4,7 +4,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase";
-import { getLocations, requireActiveManager } from "@/lib/locations";
+import { getLocations, requireActiveManager, type LocationRecord } from "@/lib/locations";
+import { bonusRuleFrom, type BonusRule } from "@/lib/employee-code-rules";
 import {
   CodeTakenError,
   DISCOUNT_LIMITS,
@@ -13,6 +14,14 @@ import {
   normalizeCode,
   type EmployeeCodeRecord,
 } from "@/lib/employee-codes";
+
+function locationBonus(l: LocationRecord | undefined): BonusRule {
+  return bonusRuleFrom({
+    bonus_type: l?.employee_code_bonus_type,
+    bonus_pct: l?.employee_code_bonus_pct,
+    bonus_amount_cents: l?.employee_code_bonus_amount_cents,
+  });
+}
 
 type StaffRow = { id: string; name: string; location: "orem" | "slc" | null };
 
@@ -53,7 +62,7 @@ export async function GET(req: NextRequest) {
 
     const codes = ((codesRes.data ?? []) as EmployeeCodeRecord[]).map((c) => ({
       ...c,
-      bonus_pct: Number(c.bonus_pct),
+      bonus: bonusRuleFrom(c),
       staff_name: nameById.get(c.staff_id) ?? "Unknown",
       uses: stats.get(c.id)?.uses ?? 0,
       unpaid_cents: stats.get(c.id)?.unpaid_cents ?? 0,
@@ -67,7 +76,7 @@ export async function GET(req: NextRequest) {
         manager_staff_id: l.manager_staff_id ?? null,
         manager_name: l.manager_staff_id ? nameById.get(l.manager_staff_id) ?? null : null,
         has_manager_password: !!l.manager_password_hash,
-        bonus_pct: Number(l.employee_code_bonus_pct ?? 0),
+        bonus: locationBonus(l),
       }));
 
     return Response.json({
@@ -93,8 +102,10 @@ const createSchema = z.object({
   discountType: z.enum(["percent", "amount"]),
   // Whole percent, or cents for a dollar amount.
   discountValue: z.number().int().positive(),
-  // Admin only; managers always get their location's rate.
-  bonusPct: z.number().min(0).max(100).optional(),
+  // Admin only; managers always get their location's bonus. Percent, or
+  // cents for a flat amount per sale.
+  bonusType: z.enum(["percent", "amount"]).optional(),
+  bonusValue: z.number().min(0).max(50000).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -133,9 +144,16 @@ export async function POST(req: NextRequest) {
   }
 
   const location = (await getLocations()).find((l) => l.key === staff.location);
-  const bonusPct = isAdmin && parsed.data.bonusPct !== undefined
-    ? parsed.data.bonusPct
-    : Number(location?.employee_code_bonus_pct ?? 0);
+  const { bonusType, bonusValue } = parsed.data;
+  let bonus = locationBonus(location);
+  if (isAdmin && bonusType && bonusValue !== undefined) {
+    if (bonusType === "percent" && bonusValue > 100) {
+      return Response.json({ error: "A percent bonus can't be over 100%." }, { status: 400 });
+    }
+    bonus = bonusType === "percent"
+      ? { type: "percent", pct: bonusValue, amountCents: 0 }
+      : { type: "amount", pct: 0, amountCents: Math.round(bonusValue) };
+  }
 
   try {
     const created = await createEmployeeCode({
@@ -145,7 +163,7 @@ export async function POST(req: NextRequest) {
       code,
       discountType,
       discountValue,
-      bonusPct,
+      bonus,
       createdBy: isAdmin ? "admin" : `manager:${session.location}`,
     });
     return Response.json(created, { status: 201 });

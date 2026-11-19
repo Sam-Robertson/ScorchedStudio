@@ -307,7 +307,7 @@ function LocationsDashboard({ token }: { token: string }) {
       <div>
         <h1 className="h2 font-bold">Locations</h1>
         <p className={`${vulfMono.className} text-xs text-neutral-400 mt-1`}>
-          Manage each location&apos;s staff password, booking availability, capacity, and hours.
+          Manage each location&apos;s staff password, manager, booking availability, capacity, and hours.
         </p>
       </div>
 
@@ -366,6 +366,8 @@ function LocationsDashboard({ token }: { token: string }) {
               </div>
               {passwordMessage && <p className="text-xs text-neutral-500 mt-2">{passwordMessage}</p>}
             </div>
+
+            <ManagerCard key={current.key} locationKey={current.key} authHeaders={authHeaders} />
 
             <div className="rounded-2xl border border-black/10 bg-white p-5">
               <p className={`${vulfMono.className} font-bold text-sm mb-1`}>Public Booking</p>
@@ -664,5 +666,109 @@ function LocationsDashboard({ token }: { token: string }) {
         )}
       </div>
     </section>
+  );
+}
+
+// ── Manager login ────────────────────────────────────────────────────────────
+// One manager per location, with their own password (separate from the
+// counter password above). Logging in with it opens Staff codes for this
+// location's employees. Saved through the staff-codes setup route, which
+// checks the password doesn't clash with any other login.
+
+type ManagerInfo = {
+  staff: { id: string; name: string; location: LocationKey | null }[];
+  locations: { key: LocationKey; manager_staff_id: string | null; has_manager_password: boolean }[];
+};
+
+function ManagerCard({ locationKey, authHeaders }: { locationKey: LocationKey; authHeaders: Record<string, string> }) {
+  const auth = authHeaders.Authorization;
+  const [info, setInfo] = useState<ManagerInfo | null>(null);
+  const [managerId, setManagerId] = useState("");
+  const [password, setPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    fetch("/api/admin/staff-codes", { headers: { Authorization: auth } })
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error ?? r.statusText);
+        setInfo(data);
+        const loc = (data as ManagerInfo).locations.find((l) => l.key === locationKey);
+        setManagerId(loc?.manager_staff_id ?? "");
+      })
+      .catch((e) => setMessage(e instanceof Error ? e.message : String(e)));
+  }, [auth, locationKey]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const loc = info?.locations.find((l) => l.key === locationKey);
+  const here = (info?.staff ?? []).filter((s) => s.location === locationKey);
+  const changedManager = managerId !== (loc?.manager_staff_id ?? "");
+  const needsPassword = !!managerId && !loc?.has_manager_password && !password;
+
+  async function save() {
+    setSaving(true);
+    setMessage(null);
+    const body: Record<string, unknown> = { type: "location", key: locationKey };
+    if (changedManager) body.managerStaffId = managerId || null;
+    if (password) body.managerPassword = password;
+    const res = await fetch("/api/admin/staff-codes/setup", {
+      method: "PATCH",
+      headers: { Authorization: auth, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    setSaving(false);
+    setMessage(res.ok ? "Manager saved." : data.error ?? "Couldn't save.");
+    if (res.ok) {
+      setPassword("");
+      load();
+    }
+  }
+
+  return (
+    <div className="rounded-2xl border border-black/10 bg-white p-5">
+      <p className={`${vulfMono.className} font-bold text-sm mb-1`}>Manager</p>
+      <p className={`${vulfMono.className} text-xs text-neutral-400 mb-4`}>
+        The manager logs in with their own password to make staff discount codes for this location.
+      </p>
+      {!info ? (
+        <p className={`${vulfMono.className} text-xs text-neutral-400`}>{message ?? "Loading…"}</p>
+      ) : (
+        <div className="space-y-3">
+          <select className={`${inputCls} w-full`} value={managerId} onChange={(e) => setManagerId(e.target.value)}>
+            <option value="">No manager</option>
+            {here.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+          {here.length === 0 && (
+            <p className="text-xs text-neutral-400">
+              No employees are assigned to this location yet. Assign them on the Staff codes page.
+            </p>
+          )}
+          {managerId && (
+            <input
+              type="password"
+              placeholder={loc?.has_manager_password ? "Manager password (set; type to replace)" : "Manager password, 8+ characters"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              className={`${inputCls} w-full`}
+            />
+          )}
+          <button
+            onClick={save}
+            disabled={saving || needsPassword || (!changedManager && !password) || (!!password && password.length < 8)}
+            className={`${vulfMono.className} rounded-lg bg-[#519A70] px-4 py-2 text-xs tracking-[0.1em] text-white font-semibold hover:opacity-90 disabled:opacity-40`}
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+          {needsPassword && <p className="text-xs text-amber-700">Set a password so the manager can log in.</p>}
+          {message && <p className="text-xs text-neutral-500">{message}</p>}
+        </div>
+      )}
+    </div>
   );
 }

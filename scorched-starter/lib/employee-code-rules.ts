@@ -21,9 +21,38 @@ export function isValidCode(code: string): boolean {
   return /^[A-Z0-9-]{3,24}$/.test(code);
 }
 
-// Bonus on what the customer actually paid (after the discount), rounded to
-// the cent. bonusPct is a percent, e.g. 10 for 10%.
-export function bonusCentsFor(amountPaidCents: number, bonusPct: number): number {
-  if (amountPaidCents <= 0 || bonusPct <= 0) return 0;
-  return Math.round((amountPaidCents * bonusPct) / 100);
+export type BonusType = "percent" | "amount";
+
+// A bonus is either a percent of the sale or a flat dollar amount per sale.
+// pct is a percent (10 for 10%); amountCents is cents. Only the field that
+// matches type is used.
+export type BonusRule = { type: BonusType; pct: number; amountCents: number };
+
+// Read a rule off an employee_codes or locations row. Rows from before the
+// flat-amount option have no bonus_type and are percent.
+export function bonusRuleFrom(row: {
+  bonus_type?: string | null;
+  bonus_pct?: number | string | null;
+  bonus_amount_cents?: number | string | null;
+}): BonusRule {
+  return {
+    type: row.bonus_type === "amount" ? "amount" : "percent",
+    pct: Number(row.bonus_pct ?? 0),
+    amountCents: Number(row.bonus_amount_cents ?? 0),
+  };
+}
+
+// Bonus for one paid checkout, rounded to the cent. A percent bonus is on
+// what the customer actually paid (after the discount). A flat bonus is the
+// same every sale but never more than the customer paid, so a free or
+// near-free checkout can't pay out more than it brought in.
+export function bonusCentsFor(amountPaidCents: number, rule: BonusRule): number {
+  if (amountPaidCents <= 0) return 0;
+  if (rule.type === "amount") return Math.max(0, Math.min(Math.round(rule.amountCents), amountPaidCents));
+  if (rule.pct <= 0) return 0;
+  return Math.round((amountPaidCents * rule.pct) / 100);
+}
+
+export function describeBonus(rule: BonusRule): string {
+  return rule.type === "amount" ? `$${(rule.amountCents / 100).toFixed(2)}` : `${rule.pct}%`;
 }

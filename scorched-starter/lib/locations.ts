@@ -24,6 +24,8 @@ export type LocationRecord = {
   manager_password_hash?: string | null;
   manager_password_salt?: string | null;
   employee_code_bonus_pct?: number | string | null;
+  employee_code_bonus_type?: "percent" | "amount" | null;
+  employee_code_bonus_amount_cents?: number | null;
   created_at: string;
   updated_at: string;
 };
