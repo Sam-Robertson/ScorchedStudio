@@ -64,3 +64,8 @@ CREATE TABLE IF NOT EXISTS employee_code_uses (
 CREATE INDEX IF NOT EXISTS employee_code_uses_staff_idx ON employee_code_uses (staff_id);
 CREATE INDEX IF NOT EXISTS employee_code_uses_created_idx ON employee_code_uses (created_at);
 CREATE INDEX IF NOT EXISTS employee_code_uses_status_idx ON employee_code_uses (status);
+
+-- No policies: only the server's service role (which bypasses RLS) may read
+-- or write these, keeping customer emails and bonus amounts off the public API.
+ALTER TABLE employee_codes     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE employee_code_uses ENABLE ROW LEVEL SECURITY;
