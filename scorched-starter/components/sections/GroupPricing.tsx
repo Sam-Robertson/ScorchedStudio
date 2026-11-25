@@ -16,7 +16,7 @@ const STANDARD_TIERS: PriceTier[] = [
 
 export default function GroupPricingSection() {
   return (
-    <section className="mt-20 md:mt-20 py-8 md:py-12">
+    <section className="mt-20 md:mt-4 py-8 md:py-12">
         <Container>
             <h2 className="h2 text-center font-bold">Group Pricing</h2>
 

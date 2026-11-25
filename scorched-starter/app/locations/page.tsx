@@ -6,6 +6,8 @@ import { Fragment } from "react";
 import Container from "@/components/ui/Container";
 import Pricing from "@/components/sections/Pricing";
 import { vulfMono } from "@/app/fonts";
+import { isBeforeFirstBookableDate } from "@/lib/booking-rules";
+import { todayInDenverYmd } from "@/lib/timezone";
 import {
   getLocations,
   getPublicBusinessHours,
@@ -43,7 +45,7 @@ export default async function LocationsPage() {
       </section>
 
       <section className="mt-10">
-        <Container className="max-w-6xl">
+        <Container>
           {/* Side by side on desktop so the pricing table below starts above the fold. */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch">
             {locations.map((loc, i) => (
@@ -83,6 +85,9 @@ function groupHours(hours: PublicDayHours[]): { days: string; hours: string }[] 
 function LocationSection({ location, hours }: { location: LocationRecord; hours: PublicDayHours[] }) {
   const rows = groupHours(hours);
   const photo = PHOTOS[location.key];
+  // A studio can take bookings before it opens (SLC books ahead from its first
+  // bookable date), so "Open Now" also waits for that date to arrive.
+  const open = location.is_bookable && !isBeforeFirstBookableDate(todayInDenverYmd(), location.key);
 
   return (
     // scroll-mt keeps the heading clear of the sticky header when the page is
@@ -99,23 +104,23 @@ function LocationSection({ location, hours }: { location: LocationRecord; hours:
           <h2 className="h3 font-bold">{location.name}</h2>
           <p
             className={`${vulfMono.className} mt-2 text-xs tracking-[0.15em] uppercase ${
-              location.is_bookable ? "text-[#519A70]" : "text-neutral-400"
+              open ? "text-[#519A70]" : "text-neutral-400"
             }`}
           >
-            {location.is_bookable
+            {open
               ? "Open Now"
               : location.opening_estimate
-                ? `Coming ${location.opening_estimate}`
+                ? `${location.is_bookable ? "Opening" : "Coming"} ${location.opening_estimate}`
                 : "Coming Soon"}
           </p>
 
           {location.address && (
-            <p className={`${vulfMono.className} mt-4 text-sm text-neutral-700`}>{location.address}</p>
+            <p className={`${vulfMono.className} mt-4 text-sm lg:text-[13px] text-neutral-700`}>{location.address}</p>
           )}
           {location.phone && (
             <a
               href={`tel:${location.phone.replace(/[^\d+]/g, "")}`}
-              className={`${vulfMono.className} block text-sm text-neutral-700 hover:text-neutral-900 underline-offset-2 hover:underline`}
+              className={`${vulfMono.className} block text-sm lg:text-[13px] text-neutral-700 hover:text-neutral-900 underline-offset-2 hover:underline`}
             >
               {location.phone}
             </a>
@@ -123,7 +128,7 @@ function LocationSection({ location, hours }: { location: LocationRecord; hours:
           {location.email && (
             <a
               href={`mailto:${location.email}`}
-              className={`${vulfMono.className} block text-sm text-neutral-700 hover:text-neutral-900 underline-offset-2 hover:underline`}
+              className={`${vulfMono.className} block text-sm lg:text-[13px] text-neutral-700 hover:text-neutral-900 underline-offset-2 hover:underline`}
             >
               {location.email}
             </a>
