@@ -43,8 +43,9 @@ export default async function LocationsPage() {
       </section>
 
       <section className="mt-10">
-        <Container className="max-w-4xl">
-          <div className="space-y-8">
+        <Container className="max-w-6xl">
+          {/* Side by side on desktop so the pricing table below starts above the fold. */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch">
             {locations.map((loc, i) => (
               <LocationSection key={loc.key} location={loc} hours={hoursByKey[i]} />
             ))}
@@ -93,7 +94,7 @@ function LocationSection({ location, hours }: { location: LocationRecord; hours:
         </div>
       )}
 
-      <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-8">
+      <div className="p-6 md:p-8 flex flex-col gap-6">
         <div>
           <h2 className="h3 font-bold">{location.name}</h2>
           <p
@@ -150,7 +151,7 @@ function LocationSection({ location, hours }: { location: LocationRecord; hours:
           </div>
         </div>
 
-        <div>
+        <div className={rows.length > 0 ? "border-t border-black/10 pt-6" : ""}>
           {rows.length > 0 ? (
             <>
               <p className={`${vulfMono.className} text-[10px] tracking-[0.15em] uppercase text-neutral-400 mb-3`}>
