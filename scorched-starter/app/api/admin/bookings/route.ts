@@ -11,24 +11,33 @@ export async function GET(req: NextRequest) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let query = getSupabase()
-    .from("bookings")
-    .select("*")
-    .order("date", { ascending: true })
-    .order("time_slot", { ascending: true });
+  const location =
+    session.role === "location"
+      ? session.location
+      : new URL(req.url).searchParams.get("location");
 
-  if (session.role === "location") {
-    query = query.eq("location", session.location);
-  } else {
-    const locationFilter = new URL(req.url).searchParams.get("location");
-    if (locationFilter) query = query.eq("location", locationFilter);
-  }
+  // Supabase caps each response at 1000 rows. Ordered oldest first, the cap
+  // silently dropped the newest bookings once the table passed 1000, so page
+  // through until a short page comes back.
+  const PAGE = 1000;
+  const data: unknown[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let query = getSupabase()
+      .from("bookings")
+      .select("*")
+      .order("date", { ascending: true })
+      .order("time_slot", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (location) query = query.eq("location", location);
 
-  const { data, error } = await query;
-
-  if (error) {
-    console.error("ADMIN_BOOKINGS_ERROR", error);
-    return Response.json({ error: "Failed to fetch bookings" }, { status: 500 });
+    const { data: page, error } = await query;
+    if (error) {
+      console.error("ADMIN_BOOKINGS_ERROR", error);
+      return Response.json({ error: "Failed to fetch bookings" }, { status: 500 });
+    }
+    data.push(...(page ?? []));
+    if (!page || page.length < PAGE) break;
   }
 
   return Response.json(data);

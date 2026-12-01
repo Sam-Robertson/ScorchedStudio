@@ -1,10 +1,10 @@
 // lib/equipment-report-notify.ts — server-only
 //
-// Emails Sam and Pearson when a new equipment/inventory request is submitted
-// from the admin Requests page.
+// Emails the studio's own inbox (locations.email, e.g. orem@) when a new
+// equipment/inventory request is submitted from the admin Requests page.
+// Falls back to CONTACT_TO only when the location has no email set.
 import { Resend } from "resend";
-
-const RECIPIENTS = ["sam@scorchedstudio.com", "pearsontbrown1@gmail.com"];
+import { getLocationContactEmail } from "@/lib/locations";
 
 function escapeHtml(value: string) {
   return value
@@ -24,8 +24,15 @@ export async function notifyNewEquipmentReport(params: {
     return;
   }
 
+  const { to, location } = await getLocationContactEmail(params.location);
+  if (!to) {
+    console.error("EQUIPMENT_REPORT_NOTIFY_NO_RECIPIENT", params.location);
+    return;
+  }
+
   const resend = new Resend(process.env.RESEND_API_KEY);
-  const locationLabel = params.location.charAt(0).toUpperCase() + params.location.slice(1);
+  const locationLabel =
+    location?.name ?? params.location.charAt(0).toUpperCase() + params.location.slice(1);
   const priorityLabel = params.priority ?? "Not set";
 
   const html = `
@@ -42,17 +49,13 @@ export async function notifyNewEquipmentReport(params: {
   `;
 
   // resend.emails.send() resolves with { data, error } instead of throwing
-  // on API-level failures (bad recipient, unverified domain, etc.), so each
-  // send's error must be checked explicitly or a failure would go silent.
-  await Promise.all(
-    RECIPIENTS.map(async (to) => {
-      const { error } = await resend.emails.send({
-        from: process.env.CONTACT_FROM!,
-        to,
-        subject: `New request: ${params.category} (${locationLabel})`,
-        html,
-      });
-      if (error) console.error("EQUIPMENT_REPORT_NOTIFY_SEND_ERROR", to, error);
-    })
-  );
+  // on API-level failures (bad recipient, unverified domain, etc.), so the
+  // error must be checked explicitly or a failure would go silent.
+  const { error } = await resend.emails.send({
+    from: process.env.CONTACT_FROM,
+    to,
+    subject: `New request: ${params.category} (${locationLabel})`,
+    html,
+  });
+  if (error) console.error("EQUIPMENT_REPORT_NOTIFY_SEND_ERROR", to, error);
 }
