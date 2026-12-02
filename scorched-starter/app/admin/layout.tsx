@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { vulfMono } from "@/app/fonts";
@@ -9,6 +9,7 @@ import { AdminSessionProvider, type LocationKey, type Role } from "@/lib/adminSe
 import { DASHBOARDS } from "@/lib/dashboards";
 import AdminSearch, { AdminSearchButton, useAdminSearchHotkey, type SearchablePage } from "@/components/admin/AdminSearch";
 import clsx from "clsx";
+import "./admin-theme.css";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -30,12 +31,14 @@ import {
   UserRound,
   LogOut,
   Menu,
+  Moon,
   Package,
   Palette,
   PenLine,
   Printer,
   Search,
   Share2,
+  Sun,
   Tag,
   Users,
   X,
@@ -334,6 +337,8 @@ function SidebarContent({
   onLogout,
   onNavClick,
   onSearch,
+  theme,
+  onToggleTheme,
   flyout,
 }: {
   pathname: string | null;
@@ -343,6 +348,8 @@ function SidebarContent({
   onLogout: () => void;
   onNavClick?: () => void;
   onSearch: () => void;
+  theme: AdminTheme;
+  onToggleTheme: () => void;
   // True for the fixed desktop sidebar, false for the mobile drawer.
   flyout?: boolean;
 }) {
@@ -401,8 +408,18 @@ function SidebarContent({
         )}
       </nav>
 
-      {/* Log out */}
-      <div className="px-3 pt-3 pb-5 border-t border-black/8">
+      {/* Theme + log out */}
+      <div className="px-3 pt-3 pb-5 border-t border-black/8 space-y-0.5">
+        <button
+          onClick={onToggleTheme}
+          className={clsx(
+            vulfMono.className,
+            "flex items-center gap-2 px-3 py-2 w-full rounded-lg text-xs text-neutral-400 hover:text-neutral-700 hover:bg-black/5 transition-colors"
+          )}
+        >
+          {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          {theme === "dark" ? "Light mode" : "Dark mode"}
+        </button>
         <button
           onClick={onLogout}
           className={clsx(
@@ -426,12 +443,16 @@ function AdminShell({
   manager,
   location,
   onLogout,
+  theme,
+  onToggleTheme,
 }: {
   children: React.ReactNode;
   role: Role;
   manager: boolean;
   location: LocationKey | null;
   onLogout: () => void;
+  theme: AdminTheme;
+  onToggleTheme: () => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -463,7 +484,7 @@ function AdminShell({
       {/* ── Desktop sidebar — full height: the public header hides on /admin,
           so there's no offset to leave room for. */}
       <aside className="hidden md:flex flex-col fixed top-0 left-0 h-screen w-56 bg-white border-r border-black/10 z-30 overflow-hidden">
-        <SidebarContent pathname={pathname} role={role} manager={manager} location={location} onLogout={onLogout} onSearch={openSearch} flyout />
+        <SidebarContent pathname={pathname} role={role} manager={manager} location={location} onLogout={onLogout} onSearch={openSearch} theme={theme} onToggleTheme={onToggleTheme} flyout />
       </aside>
 
       {/* ── Mobile top bar */}
@@ -515,6 +536,8 @@ function AdminShell({
                 onLogout={onLogout}
                 onNavClick={() => setDrawerOpen(false)}
                 onSearch={openSearch}
+                theme={theme}
+                onToggleTheme={onToggleTheme}
               />
             </div>
           </aside>
@@ -533,6 +556,42 @@ function AdminShell({
   );
 }
 
+// ── Theme ─────────────────────────────────────────────────────────────────────
+
+// Dark mode is a per-device choice, kept in localStorage. The admin layout puts
+// it on <html> as data-admin-theme (admin-theme.css reads that) and takes it
+// off again on the way out, so the public site always renders light.
+type AdminTheme = "light" | "dark";
+const THEME_KEY = "admin-theme";
+
+function useAdminTheme(): [AdminTheme, () => void] {
+  const [theme, setTheme] = useState<AdminTheme>("light");
+
+  // Layout effect so the saved theme is on <html> before the first paint.
+  useLayoutEffect(() => {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch {}
+    if (saved === "dark") setTheme("dark");
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (theme === "dark") root.dataset.adminTheme = "dark";
+    else delete root.dataset.adminTheme;
+    return () => { delete root.dataset.adminTheme; };
+  }, [theme]);
+
+  const toggle = useCallback(() => {
+    setTheme((t) => {
+      const next = t === "dark" ? "light" : "dark";
+      try { localStorage.setItem(THEME_KEY, next); } catch {}
+      return next;
+    });
+  }, []);
+
+  return [theme, toggle];
+}
+
 // ── Root admin layout ─────────────────────────────────────────────────────────
 
 const inputCls =
@@ -549,6 +608,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [remember, setRemember] = useState(true);
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
+  const [theme, toggleTheme] = useAdminTheme();
 
   useEffect(() => {
     const saved = getAdminToken();
@@ -646,7 +706,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <AdminSessionProvider value={{ token: token!, role, location, manager }}>
-      <AdminShell role={role} manager={manager} location={location} onLogout={handleLogout}>
+      <AdminShell role={role} manager={manager} location={location} onLogout={handleLogout} theme={theme} onToggleTheme={toggleTheme}>
         {children}
       </AdminShell>
     </AdminSessionProvider>

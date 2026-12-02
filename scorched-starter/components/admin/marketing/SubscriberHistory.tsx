@@ -35,9 +35,11 @@ import {
 // Same tokens as the reporting pages, so the two admin areas read as one.
 const EMAIL = "#884A20";
 const SMS = "#418A5C";
-const INK = "#171717";
-const MUTED = "#9ca3af";
-const GRID = "#f0f0f0";
+// Chart colors go through the admin theme variables so they follow dark mode
+// (admin-theme.css); the fallbacks are the light values.
+const INK = "var(--admin-ink, #171717)";
+const MUTED = "var(--admin-muted, #9ca3af)";
+const GRID = "var(--admin-grid, #f0f0f0)";
 const AXIS_TICK = { fontSize: 11, fontFamily: "var(--font-display,monospace)", fill: MUTED };
 
 type Range = "30" | "90" | "365" | "all";
@@ -109,7 +111,7 @@ function CountTooltip({
   const went = (sends.get(label) ?? []).filter((c) => c.channel === channel);
   return (
     <div style={tooltipBox}>
-      <p style={{ fontWeight: "bold", marginBottom: 6, color: "#374151" }}>{shortDate(label)}</p>
+      <p style={{ fontWeight: "bold", marginBottom: 6, color: "var(--admin-ink, #374151)" }}>{shortDate(label)}</p>
       <Row color={channel === "email" ? EMAIL : SMS} value={value} name="subscribed" />
       {went.map((c) => (
         <p key={c.id} style={{ marginTop: 6, color: MUTED }}>
@@ -194,7 +196,7 @@ function FlowTooltip({
   const get = (k: string) => Math.abs(payload.find((p) => p.dataKey === k)?.value ?? 0);
   return (
     <div style={tooltipBox}>
-      <p style={{ fontWeight: "bold", marginBottom: 6, color: "#374151" }}>{shortDate(label)}</p>
+      <p style={{ fontWeight: "bold", marginBottom: 6, color: "var(--admin-ink, #374151)" }}>{shortDate(label)}</p>
       <p style={{ color: MUTED, marginBottom: 2 }}>Joined</p>
       <Row color={EMAIL} value={get("emailJoined")} name="email" />
       <Row color={SMS} value={get("smsJoined")} name="SMS" />
@@ -361,7 +363,7 @@ export default function SubscriberHistory() {
                   />
                   <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} width={44} allowDecimals={false} tickFormatter={(v) => String(Math.abs(v))} />
                   <Tooltip content={<FlowTooltip />} cursor={{ fill: "rgba(0,0,0,0.04)" }} />
-                  <ReferenceLine y={0} stroke="#d4d4d4" strokeWidth={1} />
+                  <ReferenceLine y={0} stroke="var(--admin-rule, #d4d4d4)" strokeWidth={1} />
                   <Bar dataKey="emailJoined" stackId="a" fill={EMAIL} maxBarSize={20} isAnimationActive={false} />
                   <Bar dataKey="smsJoined" stackId="a" fill={SMS} maxBarSize={20} isAnimationActive={false} />
                   <Bar dataKey="emailLeft" stackId="a" fill={EMAIL} fillOpacity={0.45} maxBarSize={20} isAnimationActive={false} />

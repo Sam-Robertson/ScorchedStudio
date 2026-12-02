@@ -497,7 +497,7 @@ function WaiverModal({
           {/* Signature */}
           <div>
             <p className="text-xs uppercase tracking-wide text-neutral-400 mb-2">Signature</p>
-            <div className="rounded-xl border border-black/10 bg-neutral-50 p-3 flex items-center justify-center min-h-[80px]">
+            <div className="admin-keep-light rounded-xl border border-black/10 bg-neutral-50 p-3 flex items-center justify-center min-h-[80px]">
               {loadingSignature ? (
                 <span className="text-xs text-neutral-400">Loading…</span>
               ) : signatureData ? (

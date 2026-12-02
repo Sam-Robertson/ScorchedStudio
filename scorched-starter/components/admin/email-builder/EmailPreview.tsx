@@ -208,7 +208,7 @@ export default function EmailPreview({
             // storage. Author content in here has already had scripts and
             // handlers stripped by the sanitizer.
             sandbox="allow-scripts"
-            className="bg-white border border-black/10 mx-auto block"
+            className="admin-keep-light bg-white border border-black/10 mx-auto block"
             style={{
               width: device === "mobile" ? 390 : "100%",
               maxWidth: device === "mobile" ? 390 : 760,
