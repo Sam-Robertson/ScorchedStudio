@@ -10,7 +10,7 @@
 // pictures in the browser first, so what arrives here is already small.
 import { NextRequest } from "next/server";
 import sharp from "sharp";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 
 const BUCKET = "marketing-media";
@@ -30,7 +30,7 @@ function publicUrlFor(path: string): string {
 }
 
 export async function GET(req: NextRequest) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const { data, error } = await getSupabase()
     .storage
@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
     const form = await req.formData();

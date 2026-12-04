@@ -1,7 +1,7 @@
 // app/api/admin/events/[id]/route.ts
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 
 const patchSchema = z.object({
@@ -21,7 +21,7 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  if (!requireAdmin(req)) {
+  if (!requireAdminOrMarketing(req)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -51,7 +51,7 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  if (!requireAdmin(req)) {
+  if (!requireAdminOrMarketing(req)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 

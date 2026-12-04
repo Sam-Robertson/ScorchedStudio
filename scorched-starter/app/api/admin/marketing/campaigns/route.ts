@@ -1,6 +1,6 @@
 // app/api/admin/marketing/campaigns/route.ts
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import type { CampaignRecord } from "@/lib/supabase";
 import { audienceCount } from "@/lib/marketing/audience";
@@ -10,7 +10,7 @@ import { normalizeDocument, DocumentError } from "@/lib/marketing/email-document
 import { promotionSchema } from "@/lib/marketing/email-promotion";
 
 export async function GET(req: NextRequest) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const url = new URL(req.url);
   const countFor = url.searchParams.get("countFor");
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = requireAdmin(req);
+  const session = requireAdminOrMarketing(req);
   if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   try {

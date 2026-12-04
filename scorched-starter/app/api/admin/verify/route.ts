@@ -1,5 +1,5 @@
 // app/api/admin/verify/route.ts
-import { MANAGER_SESSION_TTL_MS, signSession } from "@/lib/admin-session";
+import { MANAGER_SESSION_TTL_MS, MARKETING_SESSION_TTL_MS, signSession } from "@/lib/admin-session";
 import { matchLocationPassword, matchManagerPassword } from "@/lib/locations";
 
 export async function POST(req: Request) {
@@ -12,6 +12,11 @@ export async function POST(req: Request) {
     if (password === process.env.ADMIN_PASSWORD) {
       const token = signSession({ role: "admin", location: null });
       return Response.json({ token, role: "admin", location: null });
+    }
+
+    if (process.env.MARKETING_PASSWORD && password === process.env.MARKETING_PASSWORD) {
+      const token = signSession({ role: "marketing", location: null }, MARKETING_SESSION_TTL_MS);
+      return Response.json({ token, role: "marketing", location: null });
     }
 
     // Checked before the counter password; setting a manager password that

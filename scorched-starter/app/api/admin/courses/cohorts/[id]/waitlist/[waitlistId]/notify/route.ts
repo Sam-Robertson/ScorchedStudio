@@ -1,7 +1,7 @@
 // app/api/admin/courses/cohorts/[id]/waitlist/[waitlistId]/notify/route.ts
 import { NextRequest } from "next/server";
 import { Resend } from "resend";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getCohortWithCourse, getSessionsForCohort, markWaitlistNotified } from "@/lib/courses";
 import { cohortEnrollmentWindow } from "@/lib/course-rules";
 import { getSupabase } from "@/lib/supabase";
@@ -16,7 +16,7 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string; waitlistId: string }> }
 ) {
-  if (!requireAdmin(req)) {
+  if (!requireAdminOrMarketing(req)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 

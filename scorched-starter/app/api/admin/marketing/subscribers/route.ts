@@ -1,6 +1,6 @@
 // app/api/admin/marketing/subscribers/route.ts
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import type { SubscriberRecord } from "@/lib/supabase";
 import { recordConsent } from "@/lib/marketing/consent";
@@ -10,7 +10,7 @@ import { syncSubscriberToResend } from "@/lib/marketing/resend-audience";
 const PAGE_SIZE = 20;
 
 export async function GET(req: NextRequest) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const url = new URL(req.url);
   const search = url.searchParams.get("q")?.trim() ?? "";
@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
 
 // Manual unsubscribe from the admin table.
 export async function PATCH(req: NextRequest) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
     const { id, channel } = await req.json();

@@ -1,12 +1,12 @@
 // app/api/admin/courses/[id]/cohorts/route.ts
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { createCohort, getAvailabilityForCohorts, getCohortsForCourse } from "@/lib/courses";
 import { getSupabase } from "@/lib/supabase";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (!requireAdmin(req)) {
+  if (!requireAdminOrMarketing(req)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   const { id } = await params;
@@ -30,7 +30,7 @@ const createSchema = z.object({
 });
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (!requireAdmin(req)) {
+  if (!requireAdminOrMarketing(req)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 

@@ -58,6 +58,7 @@ const IN_STUDIO_NAV = [
 ];
 
 function inStudioNav(role: Role, manager: boolean) {
+  if (role === "marketing") return [];
   return IN_STUDIO_NAV.filter((item) => !("managerOnly" in item && item.managerOnly) || role === "admin" || manager);
 }
 
@@ -70,6 +71,7 @@ const ADMIN_NAV = [
   // hand-entered datasets they report on.
   { href: "/admin/reporting",  label: "Reporting",  icon: BarChart2, children: [
     ...DASHBOARDS.map((d) => ({ href: d.url, label: d.label, icon: ExternalLink, external: true })),
+    { href: "/admin/reporting/marketing", label: "Marketing report", icon: Megaphone },
     { href: "/admin/accounting",       label: "Accounting",    icon: Landmark },
     { href: "/admin/reporting/inputs", label: "Report inputs", icon: PenLine },
   ] },
@@ -102,9 +104,21 @@ const ADMIN_NAV = [
 
 const IN_STUDIO_PATHS = IN_STUDIO_NAV.map((item) => item.href);
 
+// The social media manager's login (role "marketing"). The API enforces the
+// same list; this only keeps her on pages that will load.
+const MARKETING_NAV = [
+  { href: "/admin/reporting/marketing", label: "Reports",   icon: BarChart2 },
+  { href: "/admin/bookings",            label: "Bookings",  icon: ClipboardList },
+  { href: "/admin/events",              label: "Events",    icon: CalendarDays },
+  { href: "/admin/marketing",           label: "Marketing", icon: Megaphone },
+  { href: "/admin/courses",             label: "Courses",   icon: GraduationCap },
+];
+const MARKETING_PATHS = MARKETING_NAV.map((item) => item.href);
+
 // Every page the search palette can jump to, for this role. Group parents are
 // listed too (they are real pages) unless a child already has the same href.
 function searchablePages(role: Role, manager: boolean): SearchablePage[] {
+  if (role === "marketing") return MARKETING_NAV.map(({ href, label, icon }) => ({ href, label, icon }));
   const pages: SearchablePage[] = inStudioNav(role, manager).map(({ href, label, icon }) => ({ href, label, icon, section: "In Studio" }));
   if (role !== "admin") return pages;
   for (const item of ADMIN_NAV) {
@@ -361,7 +375,7 @@ function SidebarContent({
           Scorched Studio
         </p>
         <p className={clsx(vulfMono.className, "text-[10px] uppercase tracking-widest text-neutral-400 mt-0.5")}>
-          {location ? `${LOCATION_NAME[location]}${manager ? " · Manager" : ""}` : "Admin"}
+          {role === "marketing" ? "Marketing" : location ? `${LOCATION_NAME[location]}${manager ? " · Manager" : ""}` : "Admin"}
         </p>
         <Link
           href="/"
@@ -379,14 +393,24 @@ function SidebarContent({
 
       {/* Nav links */}
       <nav className="flex-1 overflow-y-auto px-3 py-4">
-        <p className={clsx(vulfMono.className, "text-[9px] uppercase tracking-widest text-neutral-400 px-3 mb-1")}>
-          In Studio
-        </p>
-        <div className="space-y-0.5 mb-4">
-          {inStudioNav(role, manager).map(({ href, label, icon }) => (
-            <NavItem key={href} href={href} label={label} icon={icon} pathname={pathname} onClick={onNavClick} />
-          ))}
-        </div>
+        {role === "marketing" ? (
+          <div className="space-y-0.5 mb-4">
+            {MARKETING_NAV.map(({ href, label, icon }) => (
+              <NavItem key={href} href={href} label={label} icon={icon} pathname={pathname} onClick={onNavClick} />
+            ))}
+          </div>
+        ) : (
+          <>
+            <p className={clsx(vulfMono.className, "text-[9px] uppercase tracking-widest text-neutral-400 px-3 mb-1")}>
+              In Studio
+            </p>
+            <div className="space-y-0.5 mb-4">
+              {inStudioNav(role, manager).map(({ href, label, icon }) => (
+                <NavItem key={href} href={href} label={label} icon={icon} pathname={pathname} onClick={onNavClick} />
+              ))}
+            </div>
+          </>
+        )}
 
         {role === "admin" && (
           <>
@@ -474,6 +498,10 @@ function AdminShell({
   // is server-side (requireAdmin() in each API route); this is just so a
   // location account doesn't land on a broken/empty admin-only page.
   useEffect(() => {
+    if (role === "marketing" && pathname && !MARKETING_PATHS.some((p) => pathname.startsWith(p))) {
+      router.replace("/admin/reporting/marketing");
+      return;
+    }
     if (role === "location" && pathname && !IN_STUDIO_PATHS.some((p) => pathname.startsWith(p))) {
       router.replace("/admin/bookings");
     }

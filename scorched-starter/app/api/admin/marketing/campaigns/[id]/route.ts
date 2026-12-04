@@ -1,6 +1,6 @@
 // app/api/admin/marketing/campaigns/[id]/route.ts
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import type { CampaignRecord, CampaignStatus } from "@/lib/supabase";
 import { validateSmsBody } from "@/lib/marketing/message-rules";
@@ -12,7 +12,7 @@ import { markdownToHtml } from "@/lib/markdown";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(req: NextRequest, ctx: Ctx) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await ctx.params;
 
   const { data, error } = await getSupabase().from("campaigns").select("*").eq("id", id).maybeSingle();
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
 // Edits a draft, or changes status for pause, resume, cancel, and schedule.
 export async function PATCH(req: NextRequest, ctx: Ctx) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await ctx.params;
 
   try {
@@ -184,7 +184,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 }
 
 export async function DELETE(req: NextRequest, ctx: Ctx) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await ctx.params;
 
   const sb = getSupabase();

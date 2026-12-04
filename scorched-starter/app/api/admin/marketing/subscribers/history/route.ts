@@ -5,7 +5,7 @@
 // Aggregation happens in the browser (lib/marketing/subscriber-history.ts) so
 // changing the range or bucket size never refetches.
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import type { CampaignRecord, MarketingChannel } from "@/lib/supabase";
 import type { HistoryEvent, SentCampaign } from "@/lib/marketing/subscriber-history";
@@ -15,7 +15,7 @@ import type { HistoryEvent, SentCampaign } from "@/lib/marketing/subscriber-hist
 const EVENT_LIMIT = 20000;
 
 export async function GET(req: NextRequest) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
     const sb = getSupabase();

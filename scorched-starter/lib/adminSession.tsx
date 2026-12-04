@@ -6,7 +6,7 @@
 // using lib/adminAuth.ts's getAdminToken() as before.
 import { createContext, useContext } from "react";
 
-export type Role = "admin" | "location";
+export type Role = "admin" | "location" | "marketing";
 export type LocationKey = "orem" | "slc";
 
 export type AdminSessionValue = {

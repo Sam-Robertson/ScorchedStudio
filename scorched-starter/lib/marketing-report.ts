@@ -1,0 +1,161 @@
+// lib/marketing-report.ts (server-only)
+//
+// The marketing report at /admin/reporting/marketing, built for the social
+// media manager's login as well as the full admin. It returns aggregates
+// only: Meta and TikTok spend by month from the ledger (never the rest of
+// account 6200, which also carries vendor fees), and confirmed bookings by
+// month and by how the customer found us. No customer names, no P&L.
+import { getSupabase } from "@/lib/supabase";
+import { denverDateKey, todayInDenverYmd } from "@/lib/timezone";
+import { isLinkInBio, isPaidAttribution } from "@/lib/attribution";
+
+const MARKETING_ACCOUNT = "6200";
+
+// Ad platforms by ledger memo. Meta bills as "FACEBK *..."; TikTok as "TIKTOK ...".
+type Platform = "meta" | "tiktok";
+function adPlatformOf(memo: string | null): Platform | null {
+  if (/FACEBK|FACEBOOK|META PLATFORMS/i.test(memo ?? "")) return "meta";
+  if (/TIKTOK/i.test(memo ?? "")) return "tiktok";
+  return null;
+}
+
+// Self-reported sources where the ads run. Counts organic followers too, so
+// cost per booking against these is a floor, not the true paid figure.
+const SOCIAL_SOURCES = new Set(["Instagram", "TikTok"]);
+
+export type MarketingMonth = {
+  month: string; // YYYY-MM, Denver
+  partial: boolean;
+  spend: { meta: number; tiktok: number; total: number }; // dollars
+  bookings: number;
+  guests: number;
+  social: { bookings: number; guests: number; instagram: number; tiktok: number };
+  paidClicks: number; // bookings that arrived through a tagged ad link
+  linkInBio: number; // bookings that arrived through the Instagram bio link
+  onlineRevenue: number; // dollars actually prepaid online, all bookings
+};
+
+export type MarketingReport = {
+  asOf: string;
+  months: MarketingMonth[];
+  // Average online price per guest across the window, used to estimate the
+  // value of bookings that pay in the studio. Null if nothing was prepaid.
+  pricePerGuest: number | null;
+  sources: { source: string; bookings: number; guests: number }[];
+  ledgerThrough: string | null; // latest ledger date carrying an ad charge
+};
+
+function monthKeys(count: number, today: string): string[] {
+  const [y, m] = today.split("-").map(Number);
+  const out: string[] = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export async function buildMarketingReport(monthCount: number, location: "orem" | "slc" | null): Promise<MarketingReport> {
+  const sb = getSupabase();
+  const today = todayInDenverYmd();
+  const keys = monthKeys(monthCount, today);
+  const from = `${keys[0]}-01`;
+  // A few hours early so Denver-evening bookings on the 1st are not missed;
+  // each row is bucketed by its Denver date below.
+  const fromUtc = new Date(Date.parse(`${from}T00:00:00Z`) - 12 * 3600_000).toISOString();
+
+  const months = new Map<string, MarketingMonth>(keys.map((k) => [k, {
+    month: k,
+    partial: k === today.slice(0, 7),
+    spend: { meta: 0, tiktok: 0, total: 0 },
+    bookings: 0,
+    guests: 0,
+    social: { bookings: 0, guests: 0, instagram: 0, tiktok: 0 },
+    paidClicks: 0,
+    linkInBio: 0,
+    onlineRevenue: 0,
+  }]));
+
+  // ── Ad spend ──
+  const { data: lines, error: lineErr } = await sb
+    .from("journal_lines")
+    .select("amount, accounts!inner(code), journal_entries!inner(entry_date, memo)")
+    .eq("accounts.code", MARKETING_ACCOUNT)
+    .gte("journal_entries.entry_date", from);
+  if (lineErr) throw lineErr;
+  let ledgerThrough: string | null = null;
+  type Line = { amount: number | string; journal_entries: { entry_date: string; memo: string | null } };
+  for (const l of (lines ?? []) as unknown as Line[]) {
+    const platform = adPlatformOf(l.journal_entries.memo);
+    if (!platform) continue;
+    const row = months.get(l.journal_entries.entry_date.slice(0, 7));
+    if (!row) continue;
+    row.spend[platform] += Number(l.amount);
+    if (!ledgerThrough || l.journal_entries.entry_date > ledgerThrough) ledgerThrough = l.journal_entries.entry_date;
+  }
+
+  // ── Bookings ── (paged: PostgREST caps a response at 1000 rows)
+  type B = {
+    created_at: string; party_size: number; amount_paid: number; referral_source: string | null;
+    utm_medium: string | null; utm_content: string | null; click_id_kind: string | null;
+  };
+  const bookings: B[] = [];
+  for (let page = 0; ; page++) {
+    let q = sb
+      .from("bookings")
+      .select("created_at, party_size, amount_paid, referral_source, utm_medium, utm_content, click_id_kind")
+      .eq("status", "confirmed")
+      .gte("created_at", fromUtc)
+      .order("created_at", { ascending: true })
+      .range(page * 1000, page * 1000 + 999);
+    if (location) q = q.eq("location", location);
+    const { data, error } = await q;
+    if (error) throw error;
+    bookings.push(...((data ?? []) as B[]));
+    if (!data || data.length < 1000) break;
+  }
+
+  const sources = new Map<string, { bookings: number; guests: number }>();
+  let prepaidCents = 0;
+  let prepaidGuests = 0;
+  for (const b of bookings) {
+    const row = months.get(denverDateKey(b.created_at).slice(0, 7));
+    if (!row) continue;
+    const guests = b.party_size ?? 1;
+    row.bookings += 1;
+    row.guests += guests;
+    row.onlineRevenue += (b.amount_paid ?? 0) / 100;
+    if (b.amount_paid > 0) { prepaidCents += b.amount_paid; prepaidGuests += guests; }
+    const src = b.referral_source || "Not given";
+    if (SOCIAL_SOURCES.has(src)) {
+      row.social.bookings += 1;
+      row.social.guests += guests;
+      if (src === "Instagram") row.social.instagram += 1; else row.social.tiktok += 1;
+    }
+    if (isPaidAttribution(b)) row.paidClicks += 1;
+    if (isLinkInBio(b)) row.linkInBio += 1;
+    const s = sources.get(src) ?? { bookings: 0, guests: 0 };
+    s.bookings += 1;
+    s.guests += guests;
+    sources.set(src, s);
+  }
+
+  for (const row of months.values()) {
+    row.spend.meta = round2(row.spend.meta);
+    row.spend.tiktok = round2(row.spend.tiktok);
+    row.spend.total = round2(row.spend.meta + row.spend.tiktok);
+    row.onlineRevenue = round2(row.onlineRevenue);
+  }
+
+  return {
+    asOf: new Date().toISOString(),
+    months: keys.map((k) => months.get(k)!),
+    pricePerGuest: prepaidGuests > 0 ? round2(prepaidCents / 100 / prepaidGuests) : null,
+    sources: [...sources.entries()]
+      .map(([source, v]) => ({ source, ...v }))
+      .sort((a, b) => b.bookings - a.bookings),
+    ledgerThrough,
+  };
+}

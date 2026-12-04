@@ -8,7 +8,7 @@
 // anyone who unsubscribed since the first attempt is left alone and nobody
 // who got it gets it twice.
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import type { CampaignRecord } from "@/lib/supabase";
 import { audienceFor } from "@/lib/marketing/audience";
@@ -50,7 +50,7 @@ async function plan(id: string) {
 }
 
 export async function GET(req: NextRequest, ctx: Ctx) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await ctx.params;
   try {
     const p = await plan(id);
@@ -67,7 +67,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 }
 
 export async function POST(req: NextRequest, ctx: Ctx) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await ctx.params;
   try {
     const p = await plan(id);

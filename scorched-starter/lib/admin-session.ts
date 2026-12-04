@@ -9,7 +9,11 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { NextRequest } from "next/server";
 
-export type Role = "admin" | "location";
+// "marketing" is the social media manager's login: bookings (read), events,
+// courses, marketing campaigns and the marketing report, nothing else. It is
+// denied by requireInStudio and requireAdmin, so a route has to opt it in
+// through requireAdminOrMarketing.
+export type Role = "admin" | "location" | "marketing";
 export type LocationKey = "orem" | "slc";
 
 export type Session = {
@@ -21,7 +25,9 @@ export type Session = {
   manager?: boolean;
 };
 
-type Payload = Session & { exp: number };
+// pv: a fingerprint of the password a marketing session signed in with, so
+// changing MARKETING_PASSWORD signs her out everywhere.
+type Payload = Session & { exp: number; pv?: string };
 
 // No refresh flow exists, and the token this replaces never expired at all —
 // long-lived matches existing behavior rather than introducing surprise logouts.
@@ -37,8 +43,18 @@ function secret(): string {
 // rather than living for months on a shared counter device.
 export const MANAGER_SESSION_TTL_MS = 1000 * 60 * 60 * 12;
 
+// Shorter than the admin session: a contractor's login on her own devices.
+export const MARKETING_SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+
+function marketingPasswordVersion(): string | null {
+  const pw = process.env.MARKETING_PASSWORD;
+  if (!pw) return null;
+  return createHmac("sha256", secret()).update("marketing-pw:" + pw).digest("base64url").slice(0, 16);
+}
+
 export function signSession(session: Session, ttlMs: number = SESSION_TTL_MS): string {
   const payload: Payload = { ...session, exp: Date.now() + ttlMs };
+  if (session.role === "marketing") payload.pv = marketingPasswordVersion() ?? undefined;
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = createHmac("sha256", secret()).update(body).digest("base64url");
   return `${body}.${sig}`;
@@ -61,7 +77,12 @@ export function verifySessionToken(token: string): Session | null {
     return null;
   }
   if (typeof payload.exp !== "number" || payload.exp < Date.now()) return null;
-  if (payload.role !== "admin" && payload.role !== "location") return null;
+  if (payload.role !== "admin" && payload.role !== "location" && payload.role !== "marketing") return null;
+  if (payload.role === "marketing") {
+    const pv = marketingPasswordVersion();
+    if (!pv || payload.pv !== pv) return null;
+    return { role: "marketing", location: null, manager: false };
+  }
 
   return {
     role: payload.role,
@@ -103,7 +124,16 @@ export function requireManager(req: NextRequest): Session | null {
 // and writes — null means admin (all locations), a location key means that
 // location only. This function itself does no scoping; it just authenticates.
 export function requireInStudio(req: NextRequest): Session | null {
-  return getSession(req);
+  const session = getSession(req);
+  if (!session || session.role === "marketing") return null;
+  return session;
+}
+
+// Routes the social media manager may use, alongside the full admin.
+export function requireAdminOrMarketing(req: NextRequest): Session | null {
+  const session = getSession(req);
+  if (!session || (session.role !== "admin" && session.role !== "marketing")) return null;
+  return session;
 }
 
 // True if this session may act on a row belonging to `recordLocation` — admin

@@ -302,8 +302,8 @@ function BookingsDashboard({ token }: { token: string }) {
         </div>
       )}
 
-      {/* New booking button */}
-      {!loading && !error && (
+      {/* New booking button (the marketing login reads bookings only) */}
+      {!loading && !error && role !== "marketing" && (
         <div className="mt-6 flex justify-end">
           <button
             onClick={() => setCreating(true)}
@@ -377,6 +377,7 @@ function BookingModal({
   ) => void;
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
+  const readOnly = useAdminSession().role === "marketing";
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
@@ -528,7 +529,7 @@ function BookingModal({
                 <p>
                   This copy has a card payment on it, so it is the one to keep. Open the other one to remove it.
                 </p>
-              ) : confirmingRemove ? (
+              ) : readOnly ? null : confirmingRemove ? (
                 <div className="space-y-2">
                   <p className="font-bold">
                     Remove this booking? The customer is not emailed and nothing is charged or refunded.
@@ -677,7 +678,7 @@ function BookingModal({
           )}
 
           {/* Actions */}
-          {b.status === "confirmed" && !editing && (
+          {b.status === "confirmed" && !editing && !readOnly && (
             <div className="pt-3 border-t border-black/5 flex gap-4 flex-wrap">
               <button
                 onClick={() => setEditing(true)}

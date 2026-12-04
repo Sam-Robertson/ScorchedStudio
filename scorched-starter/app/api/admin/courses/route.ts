@@ -1,11 +1,11 @@
 // app/api/admin/courses/route.ts
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { createCourse, listCourses } from "@/lib/courses";
 
 export async function GET(req: NextRequest) {
-  if (!requireAdmin(req)) {
+  if (!requireAdminOrMarketing(req)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -40,7 +40,7 @@ const createSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  if (!requireAdmin(req)) {
+  if (!requireAdminOrMarketing(req)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 

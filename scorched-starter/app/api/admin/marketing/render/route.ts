@@ -6,12 +6,12 @@
 // or it is not evidence of anything, and @react-email/render pulled into the
 // admin bundle would ship the whole email renderer to the browser.
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { normalizeDocument, DocumentError } from "@/lib/marketing/email-document";
 import { renderDocument, personalize } from "@/lib/marketing/email-render";
 
 export async function POST(req: NextRequest) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
     const { blocks, design, subject, previewText } = await req.json();

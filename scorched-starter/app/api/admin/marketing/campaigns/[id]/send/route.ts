@@ -6,7 +6,7 @@
 // Nothing here can reach a real person unless MARKETING_LIVE is exactly "true".
 // The response says which mode it ran in so the UI can say so too.
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import type { CampaignRecord } from "@/lib/supabase";
 import { audienceFor } from "@/lib/marketing/audience";
@@ -17,7 +17,7 @@ import { marketingIsLive } from "@/lib/marketing/config";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: NextRequest, ctx: Ctx) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await ctx.params;
 
   const sb = getSupabase();

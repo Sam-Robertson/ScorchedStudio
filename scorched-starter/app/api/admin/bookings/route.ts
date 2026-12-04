@@ -1,12 +1,14 @@
 // app/api/admin/bookings/route.ts
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { requireInStudio } from "@/lib/admin-session";
+import { requireAdminOrMarketing, requireInStudio } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import { getSlotsForDate, MAX_CAPACITY, MAX_PARTY_SIZE } from "@/lib/booking-utils";
 
 export async function GET(req: NextRequest) {
-  const session = requireInStudio(req);
+  // The social media manager can read bookings (all locations) but not
+  // create or edit them; POST and [id] PATCH stay In Studio only.
+  const session = requireInStudio(req) ?? requireAdminOrMarketing(req);
   if (!session) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }

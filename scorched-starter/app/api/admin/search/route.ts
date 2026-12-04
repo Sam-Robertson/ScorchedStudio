@@ -10,7 +10,7 @@
 // from its own location, and never sees customer accounts (that page is
 // admin only).
 import { NextRequest } from "next/server";
-import { requireInStudio } from "@/lib/admin-session";
+import { requireAdminOrMarketing, requireInStudio } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import { anyColumnLike, searchTokens } from "@/lib/postgrest-search";
 import { formatDenverDate } from "@/lib/timezone";
@@ -54,8 +54,10 @@ function join(...parts: (string | null | undefined)[]): string {
 }
 
 export async function GET(req: NextRequest) {
-  const session = requireInStudio(req);
+  const session = requireInStudio(req) ?? requireAdminOrMarketing(req);
   if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  // The social media manager's login only searches bookings.
+  const bookingsOnly = session.role === "marketing";
 
   const raw = (new URL(req.url).searchParams.get("q") ?? "").trim();
   const tokens = searchTokens(raw);
@@ -158,5 +160,7 @@ export async function GET(req: NextRequest) {
     },
   ];
 
-  return Response.json({ groups: groups.filter((g) => g.hits.length > 0) });
+  return Response.json({
+    groups: groups.filter((g) => g.hits.length > 0 && (!bookingsOnly || g.key === "bookings")),
+  });
 }

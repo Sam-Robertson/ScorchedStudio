@@ -57,8 +57,18 @@ export default function AdminMembershipsPage() {
 
 const PAGE_SIZE = 30;
 
+type StatusFilter = MembershipStatus | "all";
+
+const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: "active", label: "Active" },
+  { key: "past_due", label: "Past due" },
+  { key: "canceled", label: "Canceled" },
+  { key: "all", label: "All" },
+];
+
 function MembershipsDashboard({ token }: { token: string }) {
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
 
   // Arriving from the admin search palette with ?q= pre-fills the filter.
   const searchParams = useSearchParams();
@@ -83,15 +93,24 @@ function MembershipsDashboard({ token }: { token: string }) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return memberships;
-    return memberships.filter((m) =>
+    const byStatus = statusFilter === "all"
+      ? memberships
+      : memberships.filter((m) => m.status === statusFilter);
+    if (!q) return byStatus;
+    return byStatus.filter((m) =>
       (m.name ?? "").toLowerCase().includes(q) ||
       m.email.toLowerCase().includes(q) ||
       (m.phone ?? "").toLowerCase().includes(q)
     );
-  }, [memberships, query]);
+  }, [memberships, query, statusFilter]);
 
-  useEffect(() => { setPage(1); }, [query]);
+  const statusCounts = useMemo(() => {
+    const counts: Record<StatusFilter, number> = { active: 0, past_due: 0, canceled: 0, incomplete: 0, all: memberships.length };
+    for (const m of memberships) counts[m.status] += 1;
+    return counts;
+  }, [memberships]);
+
+  useEffect(() => { setPage(1); }, [query, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -100,6 +119,22 @@ function MembershipsDashboard({ token }: { token: string }) {
     <section className="container-px py-12 sm:py-16 max-w-3xl mx-auto">
       <div className="flex items-end justify-between mb-8 flex-wrap gap-3">
         <h1 className="h2 font-bold">Memberships</h1>
+      </div>
+
+      <div className="flex flex-wrap gap-2 mb-4">
+        {STATUS_FILTERS.map((f) => (
+          <button
+            key={f.key}
+            onClick={() => setStatusFilter(f.key)}
+            className={`${vulfMono.className} rounded-full border px-3 py-1.5 text-xs transition-colors ${
+              statusFilter === f.key
+                ? "border-black bg-black text-white"
+                : "border-black/20 text-neutral-600 hover:border-black/40"
+            }`}
+          >
+            {f.label} {statusCounts[f.key]}
+          </button>
+        ))}
       </div>
 
       <div className="relative mb-6">
@@ -119,7 +154,7 @@ function MembershipsDashboard({ token }: { token: string }) {
 
       {!loading && !error && filtered.length === 0 && (
         <p className="text-sm text-neutral-400 italic">
-          {query.trim() ? "No members found." : "No memberships yet."}
+          {query.trim() || statusFilter !== "all" ? "No members found." : "No memberships yet."}
         </p>
       )}
 

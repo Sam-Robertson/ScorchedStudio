@@ -1,0 +1,271 @@
+"use client";
+
+// Marketing report: ad spend against the bookings social media brings in.
+// Built for the social media manager's login (role "marketing") and open to
+// the full admin. Data is aggregates only, from /api/admin/reporting/marketing.
+
+import { useEffect, useMemo, useState } from "react";
+import { vulfMono } from "@/app/fonts";
+import { useAdminSession } from "@/lib/adminSession";
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { MarketingReport } from "@/lib/marketing-report";
+
+// Categorical slots 1 and 2 of the validated chart palette.
+const BLUE = "#257de0";
+const ORANGE = "#f47230";
+const MUTED = "var(--admin-muted, #9ca3af)";
+const GRID = "var(--admin-grid, #f0f0f0)";
+
+const RANGES = [3, 6, 12] as const;
+const LOCATIONS = [
+  { key: "all", label: "All studios" },
+  { key: "orem", label: "Orem" },
+  { key: "slc", label: "Salt Lake City" },
+] as const;
+
+const AD_LINK_TAGS = "utm_source={{site_source_name}}&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}";
+
+const money0 = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+const money2 = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const num = (n: number) => n.toLocaleString("en-US");
+function monthLabel(key: string, long = false) {
+  const [y, m] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: long ? "long" : "short", year: long ? "numeric" : undefined, timeZone: "UTC" });
+}
+
+export default function MarketingReportPage() {
+  const { token } = useAdminSession();
+  const [months, setMonths] = useState<(typeof RANGES)[number]>(6);
+  const [location, setLocation] = useState<(typeof LOCATIONS)[number]["key"]>("all");
+  const [report, setReport] = useState<MarketingReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    const qs = new URLSearchParams({ months: String(months) });
+    if (location !== "all") qs.set("location", location);
+    fetch(`/api/admin/reporting/marketing?${qs}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Could not load the report"))))
+      .then((data: MarketingReport) => { if (!cancelled) { setReport(data); setError(null); } })
+      .catch((e) => { if (!cancelled) setError(e.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [token, months, location]);
+
+  const totals = useMemo(() => {
+    if (!report) return null;
+    const t = { meta: 0, tiktok: 0, spend: 0, bookings: 0, social: 0, socialGuests: 0, instagram: 0, tiktokBookings: 0, paidClicks: 0, linkInBio: 0 };
+    for (const m of report.months) {
+      t.meta += m.spend.meta; t.tiktok += m.spend.tiktok; t.spend += m.spend.total;
+      t.bookings += m.bookings; t.social += m.social.bookings; t.socialGuests += m.social.guests;
+      t.instagram += m.social.instagram; t.tiktokBookings += m.social.tiktok;
+      t.paidClicks += m.paidClicks; t.linkInBio += m.linkInBio;
+    }
+    return t;
+  }, [report]);
+
+  const chartData = useMemo(() => (report?.months ?? []).map((m) => ({
+    label: monthLabel(m.month) + (m.partial ? "*" : ""),
+    Meta: m.spend.meta, TikTok: m.spend.tiktok,
+    Instagram: m.social.instagram, "TikTok bookings": m.social.tiktok,
+  })), [report]);
+
+  const price = report?.pricePerGuest ?? null;
+  const socialValue = totals && price != null ? totals.socialGuests * price : null;
+
+  return (
+    <section className="container-px py-10 max-w-5xl mx-auto">
+      <div className="mb-6">
+        <h1 className="h2 font-bold">Marketing report</h1>
+        <p className="text-sm text-neutral-500 mt-2 max-w-2xl">
+          Ad spend on Meta and TikTok next to the bookings that came from social media. Bookings are confirmed
+          online bookings, counted in the month they were made.
+        </p>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2 mb-6">
+        {RANGES.map((r) => (
+          <Chip key={r} active={months === r} onClick={() => setMonths(r)}>{`${r} months`}</Chip>
+        ))}
+        <span className="w-px h-5 bg-black/10 mx-1" />
+        {LOCATIONS.map((l) => (
+          <Chip key={l.key} active={location === l.key} onClick={() => setLocation(l.key)}>{l.label}</Chip>
+        ))}
+      </div>
+
+      {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
+      {loading && !report && <p className={`${vulfMono.className} text-xs text-neutral-400`}>Loading…</p>}
+
+      {report && totals && (
+        <div className={loading ? "opacity-60 transition-opacity" : ""}>
+          {/* Headline numbers */}
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-4 mb-6">
+            <Tile
+              label="Ad spend"
+              value={money0(totals.spend)}
+              sub={`Meta ${money0(totals.meta)} · TikTok ${money0(totals.tiktok)}`}
+            />
+            <Tile
+              label="Bookings from social"
+              value={num(totals.social)}
+              sub={`said Instagram (${num(totals.instagram)}) or TikTok (${num(totals.tiktokBookings)}), of ${num(totals.bookings)} total`}
+            />
+            <Tile
+              label="Ad spend per social booking"
+              value={totals.social > 0 && totals.spend > 0 ? money2(totals.spend / totals.social) : "--"}
+              sub="includes organic followers, so the true cost per ad booking is higher"
+            />
+            <Tile
+              label="Est. value of social bookings"
+              value={socialValue == null ? "--" : money0(socialValue)}
+              sub={socialValue == null ? "no online prepayments to price from" : `${num(totals.socialGuests)} guests at ${money2(price!)} each${totals.spend > 0 ? `, ${money2(socialValue / totals.spend)} per $1 of ads` : ""}`}
+            />
+          </div>
+
+          {/* Ad tracking status */}
+          <div className="rounded-xl border border-black/10 bg-white p-4 mb-6 text-sm">
+            <p className="font-semibold text-neutral-900">
+              {totals.paidClicks > 0
+                ? `${num(totals.paidClicks)} booking${totals.paidClicks === 1 ? "" : "s"} came through a tagged ad link`
+                : "No booking in this range can be traced to a specific ad yet"}
+            </p>
+            <p className="text-neutral-600 mt-1 max-w-3xl">
+              {totals.linkInBio > 0 && `${num(totals.linkInBio)} came through the Instagram bio link, which is organic, not paid. `}
+              To see exactly which ads lead to bookings, add these URL parameters to every Meta ad (Ads Manager, ad level,
+              Tracking, URL parameters). The site saves them with the booking.
+            </p>
+            <code className="block mt-2 text-xs bg-neutral-50 border border-black/10 rounded-lg px-3 py-2 overflow-x-auto whitespace-nowrap">
+              {AD_LINK_TAGS}
+            </code>
+            <p className="text-xs text-neutral-500 mt-2">For TikTok ads use utm_source=tiktok with the same medium.</p>
+          </div>
+
+          {/* Charts */}
+          <div className="grid gap-4 lg:grid-cols-2 mb-6">
+            <ChartCard title="Ad spend by month">
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} width={48} tickFormatter={(v) => money0(v)} />
+                  <Tooltip formatter={(v) => money2(Number(v))} cursor={{ fill: "rgba(0,0,0,0.04)" }} />
+                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="Meta" stackId="s" fill={BLUE} stroke="#fff" strokeWidth={1} maxBarSize={36} />
+                  <Bar dataKey="TikTok" stackId="s" fill={ORANGE} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+            <ChartCard title="Bookings from social by month">
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} width={32} allowDecimals={false} />
+                  <Tooltip cursor={{ fill: "rgba(0,0,0,0.04)" }} />
+                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="Instagram" stackId="b" fill={BLUE} stroke="#fff" strokeWidth={1} maxBarSize={36} />
+                  <Bar dataKey="TikTok bookings" name="TikTok" stackId="b" fill={ORANGE} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+          </div>
+
+          {/* Month table */}
+          <div className="rounded-xl border border-black/10 bg-white overflow-x-auto mb-6">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-400 text-right`}>
+                  <th className="text-left font-normal px-4 py-3">Month</th>
+                  <th className="font-normal px-3 py-3">Meta</th>
+                  <th className="font-normal px-3 py-3">TikTok</th>
+                  <th className="font-normal px-3 py-3">Bookings</th>
+                  <th className="font-normal px-3 py-3">From social</th>
+                  <th className="font-normal px-3 py-3">Spend per social booking</th>
+                  <th className="font-normal px-4 py-3">From ad links</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums">
+                {[...report.months].reverse().map((m) => (
+                  <tr key={m.month} className="border-t border-black/5 text-right">
+                    <td className="text-left px-4 py-2.5 text-neutral-900">
+                      {monthLabel(m.month, true)}{m.partial && <span className="text-neutral-400"> (so far)</span>}
+                    </td>
+                    <td className="px-3 py-2.5">{money0(m.spend.meta)}</td>
+                    <td className="px-3 py-2.5">{money0(m.spend.tiktok)}</td>
+                    <td className="px-3 py-2.5">{num(m.bookings)}</td>
+                    <td className="px-3 py-2.5">{num(m.social.bookings)}</td>
+                    <td className="px-3 py-2.5">{m.social.bookings > 0 && m.spend.total > 0 ? money2(m.spend.total / m.social.bookings) : "--"}</td>
+                    <td className="px-4 py-2.5">{num(m.paidClicks)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Sources */}
+          <div className="rounded-xl border border-black/10 bg-white mb-4">
+            <p className="font-semibold text-sm px-4 pt-4">How customers heard about us</p>
+            <p className="text-xs text-neutral-500 px-4 mt-1">What customers picked on the booking form, across the selected months.</p>
+            <div className="px-4 py-3 space-y-2">
+              {report.sources.map((s) => {
+                const share = totals.bookings > 0 ? s.bookings / totals.bookings : 0;
+                return (
+                  <div key={s.source} className="grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-3 text-sm">
+                    <span className="truncate text-neutral-800">{s.source}</span>
+                    <span className="h-2 rounded-full bg-neutral-100 overflow-hidden">
+                      <span className="block h-full rounded-full" style={{ width: `${share * 100}%`, background: BLUE }} />
+                    </span>
+                    <span className="tabular-nums text-neutral-600 text-right w-28">
+                      {num(s.bookings)} · {Math.round(share * 100)}%
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <p className="text-xs text-neutral-500 max-w-3xl">
+            Ad spend comes from the bank feed in the accounting ledger{report.ledgerThrough ? `, which has ad charges through ${report.ledgerThrough}` : ""}, so the current month fills in as charges post.
+            Spend is studio-wide even when one studio is selected. Estimated value prices every guest at the average
+            online prepayment, since most guests pay at the studio. * marks the month in progress.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`${vulfMono.className} rounded-full border px-3 py-1.5 text-xs transition-colors ${
+        active ? "border-black bg-black text-white" : "border-black/20 text-neutral-600 hover:border-black/40"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Tile({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return (
+    <div className="rounded-xl border border-black/10 bg-white p-4">
+      <p className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-400`}>{label}</p>
+      <p className="text-2xl font-bold text-neutral-900 mt-1 tabular-nums">{value}</p>
+      <p className="text-xs text-neutral-500 mt-1">{sub}</p>
+    </div>
+  );
+}
+
+function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-black/10 bg-white p-4">
+      <p className="font-semibold text-sm mb-2">{title}</p>
+      {children}
+    </div>
+  );
+}

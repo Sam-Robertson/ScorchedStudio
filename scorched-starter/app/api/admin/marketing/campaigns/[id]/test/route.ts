@@ -4,7 +4,7 @@
 // template, headers, and STOP-notice handling as a real send, so the test
 // actually exercises what recipients would get.
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/admin-session";
+import { requireAdminOrMarketing } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import type { CampaignRecord } from "@/lib/supabase";
 import { sendTestEmail } from "@/lib/marketing/email-send";
@@ -16,7 +16,7 @@ import { isTestRecipient, marketingIsLive, siteUrl } from "@/lib/marketing/confi
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: NextRequest, ctx: Ctx) {
-  if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!requireAdminOrMarketing(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await ctx.params;
 
   try {

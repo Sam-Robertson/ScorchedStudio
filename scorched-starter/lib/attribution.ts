@@ -81,15 +81,26 @@ export function fromMetadataString(s: string | undefined | null): Attribution | 
   }
 }
 
-// A booking counts as paid-ad driven when its medium says so or a platform
-// click id was on the link. Meta's default URL parameters are utm_source=ig
-// (or fb) and utm_medium=paid, which is what the GA source list already shows.
-const PAID_MEDIUM = /^(paid|paid[_-]?social|cpc|ppc|cpm|display|paidsearch|paid[_-]?search)$/i;
+// A booking counts as paid-ad driven when its medium says so. Meta's default
+// ad URL parameters are utm_source=ig (or fb) and utm_medium=paid. A click id
+// alone is not enough: Instagram adds fbclid to organic link-in-bio taps too,
+// and tags them utm_medium=social, utm_content=link_in_bio (every November
+// 2026 "ad click" booking was one of those). A bare click id with no medium
+// still counts, since attributionFromUrl now names those "paid".
+export const PAID_MEDIUM = /^(paid|paid[_-]?social|cpc|ppc|cpm|display|paidsearch|paid[_-]?search)$/i;
 
-export function isPaidAttribution(a: { utm_medium?: string | null; click_id_kind?: string | null } | null | undefined): boolean {
+type AttributionLike = { utm_medium?: string | null; utm_content?: string | null; click_id_kind?: string | null };
+
+export function isPaidAttribution(a: AttributionLike | null | undefined): boolean {
   if (!a) return false;
-  if (a.click_id_kind) return true;
-  return !!a.utm_medium && PAID_MEDIUM.test(a.utm_medium);
+  if (a.utm_content === "link_in_bio") return false;
+  if (a.utm_medium) return PAID_MEDIUM.test(a.utm_medium);
+  return !!a.click_id_kind;
+}
+
+// An organic tap on the Instagram bio link (Instagram tags these itself).
+export function isLinkInBio(a: AttributionLike | null | undefined): boolean {
+  return a?.utm_content === "link_in_bio";
 }
 
 // Reads the campaign parameters off a URL. Returns null when the visit carried
