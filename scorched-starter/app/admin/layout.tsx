@@ -6,7 +6,6 @@ import Link from "next/link";
 import { vulfMono } from "@/app/fonts";
 import { clearAdminToken, getAdminToken, setAdminToken } from "@/lib/adminAuth";
 import { AdminSessionProvider, type LocationKey, type Role } from "@/lib/adminSession";
-import { DASHBOARDS } from "@/lib/dashboards";
 import AdminSearch, { AdminSearchButton, useAdminSearchHotkey, type SearchablePage } from "@/components/admin/AdminSearch";
 import clsx from "clsx";
 import "./admin-theme.css";
@@ -22,7 +21,6 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
-  ExternalLink,
   FileText,
   GraduationCap,
   KanbanSquare,
@@ -65,12 +63,10 @@ function inStudioNav(role: Role, manager: boolean) {
 // Grouped so the sidebar stays short. Every group's parent href is a real page,
 // so clicking the group name goes somewhere rather than only toggling.
 const ADMIN_NAV = [
-  // The two report dashboards are published Claude artifacts (lib/dashboards.ts)
-  // fed by a snapshot of this app's data; they open in a new tab. /admin/reporting
-  // itself is the in-app doorway to them, and Report inputs holds the two
-  // hand-entered datasets they report on.
+  // The report dashboard is served by the app at /admin/reporting (see that
+  // page); Report inputs holds the two hand-entered datasets it reports on.
   { href: "/admin/reporting",  label: "Reporting",  icon: BarChart2, children: [
-    ...DASHBOARDS.map((d) => ({ href: d.url, label: d.label, icon: ExternalLink, external: true })),
+    { href: "/admin/reporting", label: "Dashboard", icon: BarChart2, exact: true },
     { href: "/admin/reporting/marketing", label: "Marketing report", icon: Megaphone },
     { href: "/admin/accounting",       label: "Accounting",    icon: Landmark },
     { href: "/admin/reporting/inputs", label: "Report inputs", icon: PenLine },
@@ -141,17 +137,20 @@ function NavItem({
   pathname,
   onClick,
   external,
+  exact,
 }: {
   href: string;
   label: string;
   icon: React.ElementType;
   pathname: string | null;
   onClick?: () => void;
+  // Active only on this exact path, not on pages below it.
+  exact?: boolean;
   // Opens in a new tab and is never "active": the report dashboards live on
   // claude.ai, so there is no in-app route to match.
   external?: boolean;
 }) {
-  const active = !external && pathname?.startsWith(href);
+  const active = !external && (exact ? pathname === href : pathname?.startsWith(href));
   const className = clsx(
     vulfMono.className,
     "flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] transition-colors",
@@ -199,7 +198,7 @@ function NavGroup({
   href: string;
   label: string;
   icon: React.ElementType;
-  children: { href: string; label: string; icon: React.ElementType; external?: boolean }[];
+  children: { href: string; label: string; icon: React.ElementType; external?: boolean; exact?: boolean }[];
   pathname: string | null;
   onClick?: () => void;
   flyout?: boolean;

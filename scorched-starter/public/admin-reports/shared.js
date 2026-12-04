@@ -19,6 +19,11 @@
   "use strict";
 
   const DEFAULT_API = "https://www.scorchedstudio.com";
+  // Site mode: the page is served by the app itself at /admin-reports/ and
+  // shown inside /admin/reporting. It then uses the admin's own sign-in (the
+  // same "adminToken" the admin stores) and the API on its own origin, and
+  // sends an expired session back to the admin login instead of drawing one.
+  const SITE_MODE = /^\/admin-reports\//.test(location.pathname);
   const ONLINE_BOOKING_LAUNCH = "2026-03-24"; // bookings table has no rows before this
   const DATA_STARTS_AT = "2025-06-06";        // first ledger activity
 
@@ -36,9 +41,12 @@
 
   const api = {
     DEFAULT_API,
-    base() { return (store.get("apiBase") || DEFAULT_API).replace(/\/+$/, ""); },
+    base() { return SITE_MODE ? location.origin : (store.get("apiBase") || DEFAULT_API).replace(/\/+$/, ""); },
     setBase(v) { const b = (v || "").trim().replace(/\/+$/, ""); if (!b || b === DEFAULT_API) store.del("apiBase"); else store.set("apiBase", b); },
-    token() { return store.get("adminToken"); },
+    token() {
+      if (SITE_MODE) { try { return localStorage.getItem("adminToken") || sessionStorage.getItem("adminToken"); } catch { return null; } }
+      return store.get("adminToken");
+    },
     async request(method, path, body) {
       if (snap.enabled) {
         if (method !== "GET") throw new ApiError(405, "Entry forms live in the app: Admin, Reporting, Report inputs.");
@@ -82,7 +90,7 @@
       this._ensureLoginDom();
       this._showLogin(false, "Loading the latest numbers");
       try {
-        const ok = await snap.init();
+        const ok = !SITE_MODE && await snap.init();
         if (ok) { this._ready({ role: "snapshot", location: null }); return; }
         if (snap.inArtifact()) { this._showNotice("No data has been published to this dashboard yet. Ask Claude to refresh the dashboards."); return; }
       } catch (e) {
@@ -102,7 +110,10 @@
       }
     },
     session() { return this._session; },
-    expire(msg) { store.del("adminToken"); this._session = null; this._showLogin(true, null, msg); },
+    expire(msg) {
+      if (SITE_MODE) { (window.top || window).location.href = "/admin"; return; }
+      store.del("adminToken"); this._session = null; this._showLogin(true, null, msg);
+    },
     signOut() { store.del("adminToken"); this._session = null; location.reload(); },
     _ready(session) {
       this._session = session;
@@ -918,7 +929,9 @@
         if (fromClick) { try { history.replaceState(null, "", "#" + id); } catch { /* ignore */ } }
         onTab && onTab(id);
       }
-      const meta = snap.enabled
+      const meta = SITE_MODE
+        ? h("div", { class: "brand-meta" }, h("span", { text: "Live data" }))
+        : snap.enabled
         ? h("div", { class: "brand-meta" }, h("span", { title: "Ask Claude to refresh the dashboards for newer numbers", text: snap.meta && snap.meta.generatedAt ? "Data as of " + new Date(snap.meta.generatedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Snapshot data" }))
         : h("div", { class: "brand-meta" },
           h("span", { text: api.base().replace(/^https?:\/\//, "") }),
@@ -937,5 +950,5 @@
     },
   };
 
-  window.Scorched = { api, auth, snap, fmt, dates, range, ui, viz, journal, shell, ApiError, store };
+  window.Scorched = { SITE_MODE, api, auth, snap, fmt, dates, range, ui, viz, journal, shell, ApiError, store };
 })();

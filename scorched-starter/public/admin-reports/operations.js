@@ -198,7 +198,13 @@
   const PAID_PROXY_SOURCES = new Set(["Instagram", "TikTok"]);
   // Measured version (lib/attribution.ts): a paid medium on the link or a platform click id.
   const PAID_MEDIUM = /^(paid|paid[_-]?social|cpc|ppc|cpm|display|paidsearch|paid[_-]?search)$/i;
-  const hasPaidClick = (b) => !!b.click_id_kind || (!!b.utm_medium && PAID_MEDIUM.test(b.utm_medium));
+  // Same rule as isPaidAttribution in lib/attribution.ts: Instagram tags organic
+  // bio-link taps (utm_content=link_in_bio, medium "social") and adds fbclid to them.
+  const hasPaidClick = (b) => {
+    if (b.utm_content === "link_in_bio") return false;
+    if (b.utm_medium) return PAID_MEDIUM.test(b.utm_medium);
+    return !!b.click_id_kind;
+  };
   function adSpendByPlatform(entries) {
     const out = new Map();
     for (const e of entries || []) {

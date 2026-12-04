@@ -1,81 +1,63 @@
 "use client";
 
-// Reporting moved to two Claude dashboards on 2026-10-12. This page is the
-// in-app doorway to them: it exists so the Reporting group in the sidebar
-// still lands somewhere real, and so a bookmark to /admin/reporting keeps
-// working. The dashboards show a snapshot of this app's data that Claude
-// refreshes; the hand-entered inputs they report on are edited at
-// /admin/reporting/inputs.
+// Reporting, on the site again. From 2026-10-12 to 2026-12-04 the reports lived
+// in a published Claude artifact fed by a daily data snapshot. The same
+// dashboard (public/admin-reports/) is now served by the app and shown here
+// in "site mode": it signs in with this admin session and reads the live API,
+// so there is no snapshot and nothing is shared by public link. It runs in an
+// iframe so its stylesheet stays separate from the admin's Tailwind.
+//
+// Deep links keep working: /admin/reporting#costs opens the Costs tab, and the
+// address bar follows the tab as you move around.
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { vulfMono } from "@/app/fonts";
-import { getAdminToken } from "@/lib/adminAuth";
-import { DASHBOARDS } from "@/lib/dashboards";
-import { ArrowUpRight, Landmark, PenLine } from "lucide-react";
-import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+
+const SRC = "/admin-reports/reports.html";
 
 export default function AdminReportingPage() {
-  const router = useRouter();
-  const [ready, setReady] = useState(false);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!getAdminToken()) { router.replace("/admin"); return; }
-    setReady(true);
-  }, [router]);
+    setSrc(SRC + (window.location.hash || ""));
+  }, []);
 
-  if (!ready) return null;
+  // Mirror the dashboard's tab into this page's address bar.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || !src) return;
+    let inner: Window | null = null;
+    const sync = () => {
+      const hash = inner?.location.hash ?? "";
+      if (hash !== window.location.hash) history.replaceState(null, "", window.location.pathname + hash);
+    };
+    const onLoad = () => {
+      inner = frame.contentWindow;
+      inner?.addEventListener("hashchange", sync);
+      sync();
+    };
+    // A hash typed into this page's address bar (or a link to #costs) moves the dashboard.
+    const push = () => {
+      if (inner && inner.location.hash !== window.location.hash) inner.location.hash = window.location.hash;
+    };
+    frame.addEventListener("load", onLoad);
+    window.addEventListener("hashchange", push);
+    const poll = window.setInterval(sync, 1000); // replaceState inside the frame fires no event
+    return () => {
+      frame.removeEventListener("load", onLoad);
+      window.removeEventListener("hashchange", push);
+      inner?.removeEventListener("hashchange", sync);
+      window.clearInterval(poll);
+    };
+  }, [src]);
 
+  if (!src) return null;
   return (
-    <section className="container-px py-10 max-w-4xl mx-auto">
-      <div className="mb-8">
-        <p className="eyebrow text-brand">Admin</p>
-        <h1 className="h2 font-bold">Reporting</h1>
-        <p className="text-sm text-neutral-500 mt-2 max-w-xl">
-          Reports live in a dashboard built from this app&apos;s data: Home, Money, Customers, Sales and Plan.
-          It opens in a new tab and shows the studio&apos;s numbers as of its last data refresh.
-        </p>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        {DASHBOARDS.map((d) => (
-          <a
-            key={d.key}
-            href={d.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group rounded-2xl border border-black/10 bg-white shadow-sm p-6 flex flex-col gap-3 hover:border-[#884A20]/50 transition-colors"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <p className={`${vulfMono.className} text-xs font-bold uppercase tracking-wide text-[#884A20]`}>{d.label}</p>
-              <ArrowUpRight className="w-4 h-4 text-neutral-300 group-hover:text-[#884A20] transition-colors" />
-            </div>
-            <p className="text-sm text-neutral-600">{d.blurb}</p>
-            <p className={`${vulfMono.className} text-[11px] text-neutral-400 mt-auto`}>Open dashboard</p>
-          </a>
-        ))}
-        <Link
-          href="/admin/reporting/inputs"
-          className="group rounded-2xl border border-black/10 bg-white shadow-sm p-6 flex flex-col gap-3 hover:border-[#884A20]/50 transition-colors"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <p className={`${vulfMono.className} text-xs font-bold uppercase tracking-wide text-[#884A20]`}>Report inputs</p>
-            <PenLine className="w-4 h-4 text-neutral-300 group-hover:text-[#884A20] transition-colors" />
-          </div>
-          <p className="text-sm text-neutral-600">Projection model months and normalized EBITDA adjustments.</p>
-          <p className={`${vulfMono.className} text-[11px] text-neutral-400 mt-auto`}>Edit in the app</p>
-        </Link>
-      </div>
-
-      <div className="mt-8">
-        <Link
-          href="/admin/accounting"
-          className={`${vulfMono.className} inline-flex items-center gap-2 text-xs text-neutral-500 hover:text-[#884A20] transition-colors`}
-        >
-          <Landmark className="w-3.5 h-3.5" />
-          Accounting (ledger, inbox, reconcile) stays in the app
-        </Link>
-      </div>
-    </section>
+    <iframe
+      ref={frameRef}
+      src={src}
+      title="Reports"
+      className="block w-full border-0 h-[calc(100dvh-3.5rem)] md:h-dvh"
+    />
   );
 }

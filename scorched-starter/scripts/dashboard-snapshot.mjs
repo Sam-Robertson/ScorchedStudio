@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scripts/dashboard-snapshot.mjs
 //
-// Builds the data documents the Claude reporting dashboard (docs/dashboards,
+// Builds the data documents the Claude reporting dashboard (public/admin-reports,
 // one artifact with Home, Money, Customers, Sales and Plan groups) reads. The page
 // cannot call this app's API from inside claude.ai (the artifact viewer blocks
 // network requests), so Claude publishes a snapshot next to the page instead;

@@ -84,7 +84,7 @@ map by hand.
 ## 2. Republish the data files
 
 One `Artifact` publish with `url` set to the artifact, `file_path` the page
-(`docs/dashboards/reports.html`), `root` the snapshot folder
+(`public/admin-reports/reports.html`), `root` the snapshot folder
 (`scorched-starter/.dashboard-snapshot`), and `files` mapping every path in
 `data/manifest.json` to itself, plus `data/manifest.json` and
 `data/snap/insights.json`. Leave out `capabilities`
@@ -122,7 +122,7 @@ then `get_run_log`. Running this skill by hand is still fine between runs.
   on the next refresh.
 - If a journal month hits the API's 500-entry cap the script warns; drill-downs
   for that month are incomplete until the journal route pages.
-- To change the page itself, edit `scorched-starter/docs/dashboards/` and
+- To change the page itself, edit `scorched-starter/public/admin-reports/` and
   republish with the Artifact tool to the same URL, attaching `shared.css`,
   `shared.js`, `home.js`, `financials.js` and `operations.js` as files (the data files
   already published are kept).
