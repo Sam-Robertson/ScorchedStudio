@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
+import { fixedHolidayOf } from "@/lib/booking-rules";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}(:\d{2})?$/;
@@ -35,6 +36,10 @@ export async function POST(req: NextRequest) {
     const hasClose = typeof close_time === "string" && close_time !== "";
     if (hasOpen !== hasClose) {
       return Response.json({ error: "Give both an open and a close time, or neither" }, { status: 400 });
+    }
+    const holiday = fixedHolidayOf(date);
+    if (hasOpen && holiday) {
+      return Response.json({ error: `${holiday} is closed every year at every location and can't be opened` }, { status: 400 });
     }
     if (hasOpen) {
       if (!TIME_RE.test(open_time) || !TIME_RE.test(close_time)) {

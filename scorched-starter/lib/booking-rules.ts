@@ -159,6 +159,60 @@ export function resolveDayHours(special: SpecialDay | undefined, weekday: OpenHo
   return null;
 }
 
+// ── Fixed holidays ──────────────────────────────────────────────────────────
+//
+// Every studio is closed all day on these, every year, whatever the weekday
+// schedule or blocked_dates says. Calendar math on the YYYY-MM-DD string with
+// Date.UTC only, so the answer never depends on the server's or browser's
+// time zone.
+
+function parseYmd(dateStr: string): { y: number; m: number; d: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return null;
+  return { y: Number(match[1]), m: Number(match[2]), d: Number(match[3]) };
+}
+
+// US Thanksgiving: the fourth Thursday of November. Returns the day of month.
+export function thanksgivingDay(year: number): number {
+  const novFirstWeekday = new Date(Date.UTC(year, 10, 1)).getUTCDay(); // 0=Sun..6=Sat
+  const firstThursday = 1 + ((4 - novFirstWeekday + 7) % 7);
+  return firstThursday + 21;
+}
+
+export function fixedHolidayOf(dateStr: string): string | null {
+  const ymd = parseYmd(dateStr);
+  if (!ymd) return null;
+  const { y, m, d } = ymd;
+  if (m === 7 && d === 4) return "Independence Day";
+  if (m === 11 && d === thanksgivingDay(y)) return "Thanksgiving";
+  if (m === 12 && d === 24) return "Christmas Eve";
+  if (m === 12 && d === 25) return "Christmas";
+  return null;
+}
+
+// Every fixed holiday from `startYmd` through `endYmd`, inclusive, in date order.
+export function fixedHolidaysBetween(startYmd: string, endYmd: string): Array<{ date: string; name: string }> {
+  const start = parseYmd(startYmd);
+  const end = parseYmd(endYmd);
+  if (!start || !end) return [];
+  const out: Array<{ date: string; name: string }> = [];
+  for (let y = start.y; y <= end.y; y++) {
+    const days: Array<[number, number]> = [[7, 4], [11, thanksgivingDay(y)], [12, 24], [12, 25]];
+    for (const [m, d] of days) {
+      const date = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      if (date >= startYmd && date <= endYmd) out.push({ date, name: fixedHolidayOf(date)! });
+    }
+  }
+  return out;
+}
+
+// The hours a date is open, with fixed holidays first: a blocked_dates row
+// can close or reshape any other day, but it cannot reopen a fixed holiday.
+export function hoursForDate(dateStr: string, special: SpecialDay | undefined, weekday: OpenHours | null): OpenHours | null {
+  if (fixedHolidayOf(dateStr)) return null;
+  return resolveDayHours(special, weekday);
+}
+
 // A location that has not opened yet can be bookable for future dates only.
 // Dates before its first bookable day return no slots, so customers can book
 // ahead without being able to pick a day the studio is not running.

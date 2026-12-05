@@ -7,7 +7,7 @@ export const MAX_CAPACITY = 20;
 // Defined in booking-rules so client components and tests can read them
 // without pulling in this file's Supabase import.
 export { MAX_PARTY_SIZE, PRICE_PER_PERSON, PRICE_PER_PERSON_CENTS } from "@/lib/booking-rules";
-import { isBeforeFirstBookableDate, resolveDayHours, type SpecialDay } from "@/lib/booking-rules";
+import { fixedHolidayOf, hoursForDate, isBeforeFirstBookableDate, type SpecialDay } from "@/lib/booking-rules";
 
 // Fixed, not admin-configurable.
 export const SESSION_LENGTH_MINUTES = 90;
@@ -117,6 +117,9 @@ export function generateSlots(openTime: string, closeTime: string, intervalMin: 
 // keep today's single-location behavior exactly.
 export async function getSlotsForDate(dateStr: string, location: LocationKey = "orem"): Promise<string[]> {
   if (isBeforeFirstBookableDate(dateStr, location)) return [];
+  // Thanksgiving, Christmas Eve, Christmas and July 4th: every studio, every
+  // year, before blocked_dates is even read, so no row can reopen them.
+  if (fixedHolidayOf(dateStr)) return [];
 
   const special = (await getSpecialDates()).get(dateStr);
 
@@ -128,7 +131,7 @@ export async function getSlotsForDate(dateStr: string, location: LocationKey = "
   if (hours === null) return []; // no hours configured for this location yet — closed
 
   const dayHours = hours.find((h) => h.weekday === weekday) ?? FALLBACK_HOURS[weekday];
-  const open = resolveDayHours(special, dayHours.is_open ? dayHours : null);
+  const open = hoursForDate(dateStr, special, dayHours.is_open ? dayHours : null);
   if (!open) return [];
 
   return generateSlots(open.open_time, open.close_time, SLOT_INTERVAL_MINUTES);

@@ -6,6 +6,8 @@ import { vulfMono } from "@/app/fonts";
 import { getAdminToken } from "@/lib/adminAuth";
 import { Check, Trash2 } from "lucide-react";
 import type { BusinessHoursRecord, BlockedDateRecord } from "@/lib/supabase";
+import { fixedHolidayOf, fixedHolidaysBetween } from "@/lib/booking-rules";
+import { todayInDenverYmd } from "@/lib/timezone";
 
 type LocationKey = "orem" | "slc";
 
@@ -21,6 +23,14 @@ type LocationRow = {
   opening_estimate: string | null;
   has_password: boolean;
 };
+
+// The next occurrence of each fixed holiday, for the read-only list above
+// the special dates.
+function upcomingFixedHolidays(): Array<{ date: string; name: string }> {
+  const today = todayInDenverYmd();
+  const nextYear = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
+  return fixedHolidaysBetween(today, nextYear).slice(0, 4);
+}
 
 const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -562,6 +572,20 @@ function LocationsDashboard({ token }: { token: string }) {
           Adding a date again replaces it.
         </p>
 
+        <div className="rounded-2xl border border-black/10 bg-neutral-50 px-4 sm:px-5 py-3.5 mb-6">
+          <p className={`${vulfMono.className} text-xs font-bold mb-2`}>Closed every year, all locations</p>
+          <ul className="text-xs text-neutral-500 space-y-1">
+            {upcomingFixedHolidays().map((h) => (
+              <li key={h.date}>
+                {h.name} · {new Date(h.date + "T12:00:00").toLocaleDateString("en-US", {
+                  weekday: "short", month: "short", day: "numeric", year: "numeric",
+                })}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-neutral-400 mt-2">Built in. A special date cannot reopen these.</p>
+        </div>
+
         {blockedError && (
           <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3 mb-4">{blockedError}</p>
         )}
@@ -647,9 +671,11 @@ function LocationsDashboard({ token }: { token: string }) {
                     })}
                   </p>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    {b.open_time && b.close_time
-                      ? `Open ${formatClock(b.open_time)} to ${formatClock(b.close_time)}`
-                      : "Closed"}
+                    {fixedHolidayOf(b.date)
+                      ? `Closed (${fixedHolidayOf(b.date)}, every year)`
+                      : b.open_time && b.close_time
+                        ? `Open ${formatClock(b.open_time)} to ${formatClock(b.close_time)}`
+                        : "Closed"}
                     {b.reason && ` · ${b.reason}`}
                   </p>
                 </div>

@@ -5,6 +5,9 @@ import {
   amountDueCents,
   canPayOnline,
   duplicateBookingIds,
+  fixedHolidayOf,
+  fixedHolidaysBetween,
+  hoursForDate,
   isBookingEditable,
   isUnpaidReservation,
   refundDueCents,
@@ -139,4 +142,44 @@ test("SLC takes no bookings before its first bookable day", async () => {
   assert.equal(isBeforeFirstBookableDate("2026-12-21", "slc"), false);
   assert.equal(isBeforeFirstBookableDate("2027-01-05", "slc"), false);
   assert.equal(isBeforeFirstBookableDate("2026-11-18", "orem"), false);
+});
+
+test("fixed holidays: July 4th, Thanksgiving, Christmas Eve and Christmas, every year", () => {
+  assert.equal(fixedHolidayOf("2026-11-26"), "Thanksgiving");
+  assert.equal(fixedHolidayOf("2027-11-25"), "Thanksgiving");
+  assert.equal(fixedHolidayOf("2028-11-23"), "Thanksgiving");
+  assert.equal(fixedHolidayOf("2029-11-22"), "Thanksgiving");
+  // The Thursday a week early or late is a normal day.
+  assert.equal(fixedHolidayOf("2026-11-19"), null);
+  assert.equal(fixedHolidayOf("2029-11-29"), null);
+  assert.equal(fixedHolidayOf("2027-07-04"), "Independence Day");
+  assert.equal(fixedHolidayOf("2026-12-24"), "Christmas Eve");
+  assert.equal(fixedHolidayOf("2026-12-25"), "Christmas");
+  assert.equal(fixedHolidayOf("2031-12-25"), "Christmas");
+  assert.equal(fixedHolidayOf("2026-12-26"), null);
+  assert.equal(fixedHolidayOf("2027-03-15"), null);
+  assert.equal(fixedHolidayOf("not a date"), null);
+});
+
+test("fixed holidays in a range come back in date order, ends inclusive", () => {
+  assert.deepEqual(fixedHolidaysBetween("2026-12-04", "2027-12-24"), [
+    { date: "2026-12-24", name: "Christmas Eve" },
+    { date: "2026-12-25", name: "Christmas" },
+    { date: "2027-07-04", name: "Independence Day" },
+    { date: "2027-11-25", name: "Thanksgiving" },
+    { date: "2027-12-24", name: "Christmas Eve" },
+  ]);
+  assert.deepEqual(fixedHolidaysBetween("2027-01-01", "2027-07-03"), []);
+});
+
+test("a fixed holiday is closed even when a special date tries to open it", () => {
+  const weekday = { open_time: "17:00:00", close_time: "22:00:00" };
+  const reopen = { open_time: "11:00:00", close_time: "16:00:00" };
+  assert.equal(hoursForDate("2026-12-24", undefined, weekday), null);
+  assert.equal(hoursForDate("2026-12-25", reopen, weekday), null);
+  assert.equal(hoursForDate("2027-07-04", reopen, null), null);
+  // Any other day still follows the special date or the weekday.
+  assert.deepEqual(hoursForDate("2026-12-23", undefined, weekday), weekday);
+  assert.deepEqual(hoursForDate("2026-12-26", reopen, null), reopen);
+  assert.equal(hoursForDate("2026-12-31", { open_time: null, close_time: null }, weekday), null);
 });

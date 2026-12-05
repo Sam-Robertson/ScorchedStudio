@@ -3,6 +3,7 @@ import { getSupabase } from "@/lib/supabase";
 import { NextRequest } from "next/server";
 import { hashPassword, requireManager, verifyPassword, type LocationKey, type Session } from "@/lib/admin-session";
 import { todayInDenverYmd } from "@/lib/timezone";
+import { fixedHolidaysBetween } from "@/lib/booking-rules";
 
 export type LocationRecord = {
   key: LocationKey;
@@ -107,14 +108,19 @@ export type SpecialDateRecord = {
   close_time: string | null;
 };
 
-// Holidays and special dates coming up soon, for the public hours displays.
-// Fails soft to none: a missing column or a fetch error should never take the
-// homepage down with it.
+// Holidays and special dates coming up soon, for the public hours displays:
+// the fixed every-year closures (Thanksgiving, Christmas Eve, Christmas, July
+// 4th) merged with blocked_dates rows, one entry per date. A fixed holiday
+// always shows as closed under its own name, matching getSlotsForDate.
+// Fails soft to the fixed holidays alone: a missing column or a fetch error
+// should never take the homepage down with it.
 export async function getUpcomingSpecialDates(days = 60): Promise<SpecialDateRecord[]> {
   const today = todayInDenverYmd();
-  const end = new Date(today + "T12:00:00");
-  end.setDate(end.getDate() + days);
+  const end = new Date(today + "T12:00:00Z");
+  end.setUTCDate(end.getUTCDate() + days);
   const endYmd = end.toISOString().slice(0, 10);
+
+  const byDate = new Map<string, SpecialDateRecord>();
   try {
     const { data, error } = await getSupabase()
       .from("blocked_dates")
@@ -123,11 +129,14 @@ export async function getUpcomingSpecialDates(days = 60): Promise<SpecialDateRec
       .lte("date", endYmd)
       .order("date");
     if (error) throw error;
-    return (data ?? []) as SpecialDateRecord[];
+    for (const row of (data ?? []) as SpecialDateRecord[]) byDate.set(row.date, row);
   } catch (e) {
     console.error("Failed to load upcoming special dates:", e);
-    return [];
   }
+  for (const h of fixedHolidaysBetween(today, endYmd)) {
+    byDate.set(h.date, { date: h.date, reason: h.name, open_time: null, close_time: null });
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
 // Read-only, for the public /locations page. Unlike booking-utils' hours
