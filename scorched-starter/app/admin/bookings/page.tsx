@@ -5,12 +5,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isPaidAttribution } from "@/lib/attribution";
 import { useRouter, useSearchParams } from "next/navigation";
 import { vulfMono } from "@/app/fonts";
+import { RefreshCw } from "lucide-react";
 import { clearAdminToken, getAdminToken } from "@/lib/adminAuth";
 import { useAdminSession } from "@/lib/adminSession";
 import type { BookingRecord } from "@/lib/supabase";
 import { MAX_PARTY_SIZE } from "@/lib/booking-utils";
 import { amountDueCents, duplicateBookingIds, isUnpaidReservation, sameCustomer } from "@/lib/booking-rules";
 import LocationFilter from "@/components/admin/LocationFilter";
+import ShiftsForDay, { useMonthShifts } from "@/components/admin/ShiftsForDay";
+import { groupShiftsByDay, shiftLocation, staffFirstName, staffForDay, staffInitials } from "@/lib/shift-days";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -279,6 +282,9 @@ function BookingsDashboard({ token }: { token: string }) {
           calDate={calDate}
           setCalDate={setCalDate}
           onSelect={setSelected}
+          token={token}
+          showShifts={role === "admin"}
+          locationFilter={locationFilter}
         />
       )}
 
@@ -932,6 +938,9 @@ function AdminCalendar({
   calDate,
   setCalDate,
   onSelect,
+  token,
+  showShifts,
+  locationFilter,
 }: {
   bookings: BookingRecord[];
   duplicateIds: Set<string>;
@@ -940,6 +949,11 @@ function AdminCalendar({
   calDate: string | null;
   setCalDate: (d: string | null) => void;
   onSelect: (b: BookingRecord) => void;
+  token: string;
+  // Admin role only: the shifts API is requireAdmin, so location and
+  // marketing logins never load or see shifts.
+  showShifts: boolean;
+  locationFilter: "" | "orem" | "slc";
 }) {
   const year = calMonth.getFullYear();
   const month = calMonth.getMonth();
@@ -969,6 +983,20 @@ function AdminCalendar({
 
   const dayBookings = calDate ? (byDate[calDate] ?? []) : [];
 
+  // Who is working each day. Shifts are bucketed by America/Denver day (see
+  // lib/shift-days.ts) so their keys line up with the booking date strings.
+  const { shifts, syncing, syncMessage, sync } = useMonthShifts(token, year, month + 1, showShifts);
+  const shiftsByDate = useMemo(() => {
+    const visible = locationFilter
+      ? shifts.filter((s) => {
+          const loc = shiftLocation(s);
+          return !loc || loc.key === locationFilter;
+        })
+      : shifts;
+    return groupShiftsByDay(visible);
+  }, [shifts, locationFilter]);
+  const dayShifts = calDate ? (shiftsByDate[calDate] ?? []) : [];
+
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-black/10 bg-white shadow-sm p-5">
@@ -978,7 +1006,25 @@ function AdminCalendar({
             onClick={() => { setCalMonth(new Date(year, month - 1, 1)); setCalDate(null); }}
             className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-neutral-100 text-xl"
           >‹</button>
-          <span className={`${vulfMono.className} text-base font-medium`}>{monthLabel}</span>
+          <div className="flex flex-col items-center">
+            <div className="flex items-center gap-2">
+              <span className={`${vulfMono.className} text-base font-medium`}>{monthLabel}</span>
+              {showShifts && (
+                <button
+                  onClick={sync}
+                  disabled={syncing}
+                  title="Sync staff shifts from Square"
+                  aria-label="Sync staff shifts from Square"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+                </button>
+              )}
+            </div>
+            {showShifts && syncMessage && (
+              <span className={`${vulfMono.className} text-[10px] text-neutral-400`}>{syncMessage}</span>
+            )}
+          </div>
           <button
             onClick={() => { setCalMonth(new Date(year, month + 1, 1)); setCalDate(null); }}
             className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-neutral-100 text-xl"
@@ -1001,12 +1047,13 @@ function AdminCalendar({
             const isToday = dateStr === today;
             const isSelected = dateStr === calDate;
             const totalPeople = dayBs.reduce((s, b) => s + b.party_size, 0);
+            const staff = staffForDay(shiftsByDate[dateStr] ?? []);
             return (
               <button
                 key={dateStr}
                 onClick={() => setCalDate(isSelected ? null : dateStr)}
                 className={[
-                  "rounded-xl flex flex-col items-center justify-center py-2 px-1 transition-colors min-h-[52px]",
+                  "rounded-xl flex flex-col items-center justify-center py-2 px-1 transition-colors min-h-[52px] min-w-0",
                   isSelected ? "bg-[#884A20] text-white" : "",
                   isToday && !isSelected ? "ring-2 ring-[#884A20] ring-offset-1" : "",
                   hasBookings && !isSelected ? "bg-[#884A20]/8 hover:bg-[#884A20]/15 cursor-pointer" : "",
@@ -1021,6 +1068,15 @@ function AdminCalendar({
                     {totalPeople}p
                   </span>
                 )}
+                {staff.length > 0 && (
+                  <span
+                    title={`Working: ${staff.map((n) => n ?? "Unassigned").join(", ")}`}
+                    className={`${vulfMono.className} text-[9px] mt-1 leading-none max-w-full truncate ${isSelected ? "text-white/70" : "text-neutral-400"}`}
+                  >
+                    <span className="sm:hidden">{staff.map(staffInitials).join(" ")}</span>
+                    <span className="hidden sm:inline">{staff.map(staffFirstName).join(", ")}</span>
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1033,6 +1089,7 @@ function AdminCalendar({
           <p className={`${vulfMono.className} text-xs font-bold uppercase tracking-wide text-neutral-400 mb-2`}>
             {fmtDate(calDate)}
           </p>
+          <ShiftsForDay shifts={dayShifts} />
           {dayBookings.length === 0 ? (
             <p className={`${vulfMono.className} text-sm text-neutral-400 py-6 text-center rounded-2xl border border-black/10 bg-white`}>
               No bookings on this day.

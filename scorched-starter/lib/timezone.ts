@@ -1,7 +1,7 @@
 // lib/timezone.ts
 // All studio date-boundary logic (renewal dates, period resets) must go through
 // America/Denver, not raw UTC — a UTC crossover in the evening can push a display
-// date into the next day. Mirrors the ymdInTimezone approach in app/admin/schedule.
+// date into the next day. Mirrors the ymdInTimezone approach in lib/shift-days.ts.
 
 export const STUDIO_TIMEZONE = "America/Denver";
 
