@@ -1,8 +1,8 @@
 // lib/ga-report.ts (server-only)
 //
-// Google Analytics traffic for the on-site dashboard's Website tab, served by
-// /api/admin/web/[name]. Same reports and row shapes as websiteDocs in
-// scripts/dashboard-snapshot.mjs, fetched with the GA Data API instead of curl.
+// Google Analytics traffic for the reports (Website page, Marketing ad visits,
+// the daily insights' facts) and /api/admin/web/[name]. Rows keep the shapes
+// of the retired dashboard snapshot, fetched with the GA Data API.
 //
 // Needs GA_PROPERTY_ID and GA_SERVICE_ACCOUNT_JSON (a service account with
 // Viewer on the GA4 property; raw JSON or base64). Results are cached per
@@ -98,6 +98,8 @@ const REPORTS: Record<string, (run: (o: ReportOpts) => Promise<Row[]>) => Promis
   events: (run) => run({ dimensions: ["date", "eventName"], metrics: ["eventCount", "eventValue"], filter: { field: "eventName", values: GA_EVENTS } }),
   cities: async (run) => topPerMonth(await run({ dimensions: ["yearMonth", "city", "region"], metrics: ["sessions", "activeUsers", "keyEvents"], orderBy: "sessions", limit: 5000 }), 25),
   devices: (run) => run({ dimensions: ["yearMonth", "deviceCategory"], metrics: ["sessions", "activeUsers", "keyEvents"] }),
+  // Bookings by the channel of the visit they happened in: [month, channel, event, count].
+  channelBookings: (run) => run({ dimensions: ["yearMonth", "sessionDefaultChannelGroup", "eventName"], metrics: ["eventCount"], filter: { field: "eventName", values: ["booking_confirmed"] } }),
 };
 export const WEB_REPORT_NAMES = Object.keys(REPORTS);
 

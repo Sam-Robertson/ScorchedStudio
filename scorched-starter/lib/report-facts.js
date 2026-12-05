@@ -1,12 +1,11 @@
 // lib/report-facts.js (server-only)
 //
-// The Home tab's facts: week and month comparisons, targets, capacity, trend
-// and cash, computed from the same report data the dashboard charts use.
-// Copied verbatim from factsDoc in scripts/dashboard-snapshot.mjs so the
-// on-site Home tab (/api/admin/facts) matches what the Claude artifact showed.
-// The script keeps its own copy because the daily routine downloads it alone
-// and checks its hash; once the artifact is retired, delete the script's copy.
-// Plain JS on purpose: a verbatim port, not retyped.
+// The facts the daily insights are written from (/api/admin/facts) and the
+// This week report reads: week and month comparisons, targets, capacity,
+// trend and cash, computed from the same report data the pages use. The
+// cloud routine reads these keys by name, so rename nothing here without
+// updating its prompt (see .claude/skills/refresh-dashboards). Plain JS: a
+// verbatim port of the retired dashboard snapshot script's factsDoc.
 
 const ONLINE_BOOKING_LAUNCH_NOTE = "2026-03-24";
 

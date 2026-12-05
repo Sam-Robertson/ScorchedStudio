@@ -1,19 +1,16 @@
 ---
 name: refresh-dashboards
-description: Write the day's insights for the Scorched reporting dashboard (on the site at /admin/reporting) and check its data. Use when Sam asks to refresh, update or reload the dashboard or its insights, or says the dashboard numbers look stale.
+description: Write the day's insights for the Scorched reports (on the site at /admin/reporting, the This week page) and check their data. Use when Sam asks to refresh, update or reload the dashboard, reports or insights, or says the numbers look stale.
 ---
 
 # Refresh the reporting dashboard
 
-Since 2026-12-04 the dashboard lives on the site at `/admin/reporting` and reads live
+Since 2026-12-04 the reports are admin pages under `/admin/reporting` that read live
 data (see `scorched-starter/docs/dashboards/README.md`). There is no snapshot to
-rebuild: every tab is current whenever it is opened. The only thing written daily is
-the Home tab's Insights card, which shows the newest set saved to `/api/admin/insights`
-(table `report_insights`).
-
-The old Claude artifact (https://claude.ai/artifact/Fm3coEiirc481Tiu3gxW8r) and its
-snapshot script are retired. Do not republish data to it. Deleting it, or changing who
-can see it, is Sam's call.
+rebuild: every page is current whenever it is opened. The only thing written daily is
+the "What to do about it" card on the This week page, which shows the newest set saved
+to `/api/admin/insights` (table `report_insights`). The old Claude artifact and the
+snapshot script are deleted.
 
 ## Write insights by hand
 
@@ -35,7 +32,10 @@ From `scorched-starter/`, with `ADMIN_PASSWORD` in `.env`:
      one specific move sized for a small studio, never "consider" or "monitor".
      `watch` the number that should move, and by when.
    - `tone`: good, bad, warn, neutral. `tab`: home, pl, monthly, costs, cash,
-     bookings, marketing, website, sales, plan, normalized.
+     bookings, marketing, website, sales, plan, normalized. These ids predate the
+     current pages and are kept because the routine and the API use them; the
+     page maps them (pl, monthly, costs, cash, sales, plan go to Money; normalized
+     to For the accountant).
    - Always one on bookings, and one on the website when `facts.web` is present.
      `seats.next7` is booked so far, not a drop. Carry forward an open `act` item with
      today's numbers and its days open; drop it once its watch number moved. No em
@@ -60,5 +60,5 @@ rules, update its prompt with RemoteTrigger `update`.
   Report inputs; the dashboard reads them live.
 - The Website tab and the facts' `web` section need `GA_PROPERTY_ID` and
   `GA_SERVICE_ACCOUNT_JSON` in Vercel (set 2026-12-04).
-- To change the dashboard page, edit `scorched-starter/public/admin-reports/` and deploy
-  the site.
+- To change a report, edit its page under `scorched-starter/app/admin/reporting/` and its
+  builder under `scorched-starter/lib/reporting/`, then deploy the site.

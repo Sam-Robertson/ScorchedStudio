@@ -18,8 +18,6 @@ const eslintConfig = [
       "out/**",
       "build/**",
       "next-env.d.ts",
-      // Source of the published Claude dashboards: browser globals, not app code.
-      "public/admin-reports/**",
     ],
   },
 ];

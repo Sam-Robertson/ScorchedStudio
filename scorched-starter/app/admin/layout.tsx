@@ -15,7 +15,6 @@ import {
   BarChart2,
   Boxes,
   Briefcase,
-  CalendarClock,
   CalendarDays,
   ChevronDown,
   ChevronRight,
@@ -63,11 +62,11 @@ function inStudioNav(role: Role, manager: boolean) {
 // Grouped so the sidebar stays short. Every group's parent href is a real page,
 // so clicking the group name goes somewhere rather than only toggling.
 const ADMIN_NAV = [
-  // The report dashboard is served by the app at /admin/reporting (see that
-  // page); Report inputs holds the two hand-entered datasets it reports on.
+  // Reports live under /admin/reporting, one page per question with their
+  // own tab bar (components/admin/reporting/ui.tsx); Report inputs holds the
+  // two hand-entered datasets they report on.
   { href: "/admin/reporting",  label: "Reporting",  icon: BarChart2, children: [
-    { href: "/admin/reporting", label: "Dashboard", icon: BarChart2, exact: true },
-    { href: "/admin/reporting/marketing", label: "Marketing report", icon: Megaphone },
+    { href: "/admin/reporting", label: "Reports", icon: BarChart2, exact: true },
     { href: "/admin/accounting",       label: "Accounting",    icon: Landmark },
     { href: "/admin/reporting/inputs", label: "Report inputs", icon: PenLine },
   ] },
@@ -77,7 +76,6 @@ const ADMIN_NAV = [
   ] },
   { href: "/admin/locations",  label: "Operations", icon: Clock, children: [
     { href: "/admin/locations", label: "Locations", icon: Clock },
-    { href: "/admin/schedule",  label: "Schedule",  icon: CalendarClock },
     { href: "/admin/events",    label: "Events",    icon: CalendarDays },
   ] },
   // Products had no nav entry at all and was reachable only from inside the

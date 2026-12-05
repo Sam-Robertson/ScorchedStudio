@@ -9,6 +9,7 @@ import { vulfMono } from "@/app/fonts";
 import { useAdminSession } from "@/lib/adminSession";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { MarketingReport } from "@/lib/marketing-report";
+import { ReportPage } from "@/components/admin/reporting/ui";
 
 // Categorical slots 1 and 2 of the validated chart palette.
 const BLUE = "#257de0";
@@ -76,14 +77,10 @@ export default function MarketingReportPage() {
   const socialValue = totals && price != null ? totals.socialGuests * price : null;
 
   return (
-    <section className="container-px py-10 max-w-5xl mx-auto">
-      <div className="mb-6">
-        <h1 className="h2 font-bold">Marketing report</h1>
-        <p className="text-sm text-neutral-500 mt-2 max-w-2xl">
-          Ad spend on Meta and TikTok next to the bookings that came from social media. Bookings are confirmed
-          online bookings, counted in the month they were made.
-        </p>
-      </div>
+    <ReportPage
+      title="Marketing"
+      intro="Ad spend on Meta and TikTok next to the bookings that came from social media, and what ad visitors do on the website. Bookings are confirmed online bookings, counted in the month they were made."
+    >
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 mb-6">
@@ -142,6 +139,8 @@ export default function MarketingReportPage() {
             </code>
             <p className="text-xs text-neutral-500 mt-2">For TikTok ads use utm_source=tiktok with the same medium.</p>
           </div>
+
+          {report.web && <AdVisits web={report.web} />}
 
           {/* Charts */}
           <div className="grid gap-4 lg:grid-cols-2 mb-6">
@@ -234,7 +233,7 @@ export default function MarketingReportPage() {
           </p>
         </div>
       )}
-    </section>
+    </ReportPage>
   );
 }
 
@@ -266,6 +265,55 @@ function ChartCard({ title, children }: { title: string; children: React.ReactNo
     <div className="rounded-xl border border-black/10 bg-white p-4">
       <p className="font-semibold text-sm mb-2">{title}</p>
       {children}
+    </div>
+  );
+}
+
+// What visitors from each channel do on the website (Google Analytics):
+// visits, and bookings confirmed in the same visit.
+function AdVisits({ web }: { web: NonNullable<MarketingReport["web"]> }) {
+  // Bookings reached GA from late October 2026, so leave out months before the
+  // first one it saw rather than show them as zero.
+  const tracked = [...new Set(web.filter((r) => r.bookings > 0).map((r) => r.month))].sort();
+  const from = tracked[0];
+  if (!from) return null;
+  const rows = ["Paid Social", "Organic Social", "Organic Search", "Direct", "Other"].map((channel) => {
+    const list = web.filter((r) => r.channel === channel && r.month >= from);
+    const sessions = list.reduce((s, r) => s + r.sessions, 0), bookings = list.reduce((s, r) => s + r.bookings, 0);
+    return { channel, sessions, bookings, rate: sessions ? bookings / sessions : 0 };
+  }).filter((r) => r.sessions > 0);
+  const paid = rows.find((r) => r.channel === "Paid Social");
+  const label: Record<string, string> = { "Paid Social": "Paid ads (Instagram, Facebook, TikTok)", "Organic Social": "Social posts and bio links", "Organic Search": "Google and other search", Direct: "Typed in or untagged links", Other: "Everything else" };
+  return (
+    <div className="rounded-xl border border-black/10 bg-white p-4 mb-6 text-sm">
+      <p className="font-semibold text-neutral-900">
+        {paid ? `Ads brought ${num(paid.sessions)} website visits and ${num(paid.bookings)} booking${paid.bookings === 1 ? "" : "s"} in those visits` : "What visitors from each channel do on the website"}
+      </p>
+      <p className="text-neutral-600 mt-1 max-w-3xl">
+        From Google Analytics, {monthLabel(from, true)} on, all studios. A booking counts when it is confirmed in the same visit, so someone who taps an ad and books later in another browser shows up under that later visit instead.
+      </p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-400 text-right`}>
+              <th className="text-left font-normal py-2">Where the visit came from</th>
+              <th className="font-normal px-3 py-2">Visits</th>
+              <th className="font-normal px-3 py-2">Bookings</th>
+              <th className="font-normal py-2">Booked per 100 visits</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {rows.map((r) => (
+              <tr key={r.channel} className="border-t border-black/5 text-right">
+                <td className={`text-left py-2 ${r.channel === "Paid Social" ? "font-semibold text-neutral-900" : "text-neutral-800"}`}>{label[r.channel]}</td>
+                <td className="px-3 py-2">{num(r.sessions)}</td>
+                <td className="px-3 py-2">{num(r.bookings)}</td>
+                <td className="py-2">{(r.rate * 100).toFixed(1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

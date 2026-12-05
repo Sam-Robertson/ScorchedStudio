@@ -8,6 +8,7 @@
 import { getSupabase } from "@/lib/supabase";
 import { denverDateKey, todayInDenverYmd } from "@/lib/timezone";
 import { isLinkInBio, isPaidAttribution } from "@/lib/attribution";
+import { webReport } from "@/lib/ga-report";
 
 const MARKETING_ACCOUNT = "6200";
 
@@ -43,7 +44,39 @@ export type MarketingReport = {
   pricePerGuest: number | null;
   sources: { source: string; bookings: number; guests: number }[];
   ledgerThrough: string | null; // latest ledger date carrying an ad charge
+  // Website visits by channel from Google Analytics, studio-wide, per month in
+  // the window. Null when GA is not connected. Bookings are booking_confirmed
+  // events in the same visit, so a click that books later on another browser
+  // counts under that later visit's channel instead.
+  web: null | { month: string; channel: string; sessions: number; bookings: number }[];
 };
+
+// GA's channels the report compares; everything else folds into "Other".
+const WEB_CHANNELS = ["Paid Social", "Organic Social", "Organic Search", "Direct"];
+
+async function webByChannel(keys: string[]): Promise<MarketingReport["web"]> {
+  try {
+    const [channels, bookings] = await Promise.all([webReport("channels"), webReport("channelBookings")]);
+    const out = new Map<string, { month: string; channel: string; sessions: number; bookings: number }>();
+    const row = (month: string, ch: string) => {
+      const channel = WEB_CHANNELS.includes(ch) ? ch : "Other";
+      const k = `${month}|${channel}`;
+      if (!out.has(k)) out.set(k, { month, channel, sessions: 0, bookings: 0 });
+      return out.get(k)!;
+    };
+    for (const r of channels.rows) {
+      const month = String(r[0]).slice(0, 7);
+      if (keys.includes(month)) row(month, String(r[1])).sessions += Number(r[2]);
+    }
+    for (const r of bookings.rows) {
+      const month = String(r[0]).slice(0, 7);
+      if (keys.includes(month)) row(month, String(r[1])).bookings += Number(r[3]);
+    }
+    return [...out.values()];
+  } catch {
+    return null;
+  }
+}
 
 function monthKeys(count: number, today: string): string[] {
   const [y, m] = today.split("-").map(Number);
@@ -149,8 +182,11 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
     row.onlineRevenue = round2(row.onlineRevenue);
   }
 
+  const web = await webByChannel(keys);
+
   return {
     asOf: new Date().toISOString(),
+    web,
     months: keys.map((k) => months.get(k)!),
     pricePerGuest: prepaidGuests > 0 ? round2(prepaidCents / 100 / prepaidGuests) : null,
     sources: [...sources.entries()]
