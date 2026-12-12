@@ -57,6 +57,9 @@ export type MarketingReport = {
   // events in the same visit, so a click that books later on another browser
   // counts under that later visit's channel instead.
   web: null | { month: string; channel: string; sessions: number; bookings: number }[];
+  // The pages paid-ad visits arrive on across the window, from Google
+  // Analytics, most visits first. Null when GA is not connected.
+  adLanding: null | { page: string; sessions: number; engaged: number; actions: number; seconds: number }[];
 };
 
 // GA's channels the report compares; everything else folds into "Other".
@@ -81,6 +84,24 @@ async function webByChannel(keys: string[]): Promise<MarketingReport["web"]> {
       if (keys.includes(month)) row(month, String(r[1])).bookings += Number(r[3]);
     }
     return [...out.values()];
+  } catch {
+    return null;
+  }
+}
+
+async function adLandingPages(keys: string[]): Promise<MarketingReport["adLanding"]> {
+  try {
+    const { rows } = await webReport("paidLanding");
+    const pages = new Map<string, { page: string; sessions: number; engaged: number; actions: number; seconds: number }>();
+    for (const r of rows) {
+      const page = String(r[1]);
+      // Staff previewing an ad land in the admin; "(not set)" has no page.
+      if (!keys.includes(String(r[0])) || page.startsWith("/admin") || !page.startsWith("/")) continue;
+      const p = pages.get(page) ?? { page, sessions: 0, engaged: 0, actions: 0, seconds: 0 };
+      p.sessions += Number(r[2]); p.engaged += Number(r[3]); p.actions += Number(r[4]); p.seconds += Number(r[5]);
+      pages.set(page, p);
+    }
+    return [...pages.values()].sort((a, b) => b.sessions - a.sessions).slice(0, 6);
   } catch {
     return null;
   }
@@ -201,11 +222,12 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
     row.onlineRevenue = round2(row.onlineRevenue);
   }
 
-  const web = await webByChannel(keys);
+  const [web, adLanding] = await Promise.all([webByChannel(keys), adLandingPages(keys)]);
 
   return {
     asOf: new Date().toISOString(),
     web,
+    adLanding,
     months: keys.map((k) => months.get(k)!),
     pricePerGuest: prepaidGuests > 0 ? round2(prepaidCents / 100 / prepaidGuests) : null,
     sources: [...sources.entries()]

@@ -182,11 +182,12 @@ export default function MarketingReportPage() {
             <p className="font-semibold text-neutral-900">
               {totals.paidClicks > 0
                 ? `${num(totals.paidClicks)} booking${totals.paidClicks === 1 ? "" : "s"} came through a tagged ad link`
-                : "No booking in this range can be traced to a specific ad yet"}
+                : `No booking has come through an ad link since ${linksSince}`}
             </p>
             <p className="text-neutral-600 mt-1 max-w-3xl">
               {totals.linkInBio > 0 && `${num(totals.linkInBio)} came through the Instagram bio link, which is organic, not paid. `}
-              To see exactly which ads lead to bookings, add these URL parameters to every Meta ad (Ads Manager, ad level,
+Meta already marks ad visits as paid, so this is a real count, not missing tracking.
+              To also see which campaign and ad each booking came from, add these URL parameters to every Meta ad (Ads Manager, ad level,
               Tracking, URL parameters). The site saves them with the booking.
             </p>
             <code className="block mt-2 text-xs bg-neutral-50 border border-black/10 rounded-lg px-3 py-2 overflow-x-auto whitespace-nowrap">
@@ -196,6 +197,7 @@ export default function MarketingReportPage() {
           </div>
 
           {report.web && <AdVisits web={report.web} />}
+          {report.adLanding && report.adLanding.length > 0 && <AdLanding pages={report.adLanding} />}
 
           {/* Charts */}
           <div className="grid gap-4 lg:grid-cols-2 mb-6">
@@ -351,6 +353,44 @@ function ChartCard({ title, children }: { title: string; children: React.ReactNo
     <div className="rounded-xl border border-black/10 bg-white p-4">
       <p className="font-semibold text-sm mb-2">{title}</p>
       {children}
+    </div>
+  );
+}
+
+// Where paid-ad visits arrive and whether they stay (Google Analytics).
+function AdLanding({ pages }: { pages: NonNullable<MarketingReport["adLanding"]> }) {
+  const visits = pages.reduce((s, p) => s + p.sessions, 0);
+  const seconds = pages.reduce((s, p) => s + p.seconds, 0);
+  return (
+    <div className="rounded-xl border border-black/10 bg-white p-4 mb-6 text-sm">
+      <p className="font-semibold text-neutral-900">Ad visitors stay about {Math.round(seconds / Math.max(1, visits))} seconds on the page they land on</p>
+      <p className="text-neutral-600 mt-1 max-w-3xl">
+        The pages ad visits arrived on in the selected months, from Google Analytics, all studios. A visit counts as stayed when it lasted over 10 seconds, viewed a second page, or ended in a booking or signup.
+      </p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-400 text-right`}>
+              <th className="text-left font-normal py-2">Landing page</th>
+              <th className="font-normal px-3 py-2">Ad visits</th>
+              <th className="font-normal px-3 py-2">Stayed</th>
+              <th className="font-normal px-3 py-2">Avg. seconds</th>
+              <th className="font-normal py-2">Bookings or signups</th>
+            </tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {pages.map((p) => (
+              <tr key={p.page} className="border-t border-black/5 text-right">
+                <td className="text-left py-2 text-neutral-800 break-all">{p.page}</td>
+                <td className="px-3 py-2">{num(p.sessions)}</td>
+                <td className="px-3 py-2">{p.sessions ? `${Math.round((p.engaged / p.sessions) * 100)}%` : "--"}</td>
+                <td className="px-3 py-2">{p.sessions ? Math.round(p.seconds / p.sessions) : "--"}</td>
+                <td className="py-2">{num(p.actions)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

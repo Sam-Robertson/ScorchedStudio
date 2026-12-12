@@ -109,15 +109,15 @@ function Body({ r, weeks }: { r: Connected; weeks: { label: string; Sessions: nu
       </Card>
 
       <Grid2>
-        <Card title="Where visits come from" note="GA's grouping. Actions per visit says which channel brings people who book or buy, not just people.">
+        <Card title="Where visits come from" note="GA's grouping. Actions per 100 visits shows which channel brings people who book or buy, not just people.">
           <DataTable
-            head={["Channel", "Visits", "Share", "Actions", "Per visit"]}
+            head={["Channel", "Visits", "Share", "Actions", "Actions per 100 visits"]}
             rows={r.channels.map((c) => [
               <span key={c.channel} title={CHANNEL_NOTES[c.channel]}>{c.channel}{CHANNEL_NOTES[c.channel] && <span className="block text-xs text-neutral-500">{CHANNEL_NOTES[c.channel]}</span>}</span>,
               num(c.sessions),
               pct(totalSessions ? c.sessions / totalSessions : null),
               num(c.keyEvents),
-              pct(c.sessions ? c.keyEvents / c.sessions : null, 1),
+              c.sessions ? ((c.keyEvents / c.sessions) * 100).toFixed(1) : "--",
             ])}
           />
         </Card>

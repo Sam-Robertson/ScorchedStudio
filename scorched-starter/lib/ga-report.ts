@@ -100,6 +100,8 @@ const REPORTS: Record<string, (run: (o: ReportOpts) => Promise<Row[]>) => Promis
   devices: (run) => run({ dimensions: ["yearMonth", "deviceCategory"], metrics: ["sessions", "activeUsers", "keyEvents"] }),
   // Bookings by the channel of the visit they happened in: [month, channel, event, count].
   channelBookings: (run) => run({ dimensions: ["yearMonth", "sessionDefaultChannelGroup", "eventName"], metrics: ["eventCount"], filter: { field: "eventName", values: ["booking_confirmed"] } }),
+  // Where visits from paid ads land and what they do there: [month, landing page, sessions, engaged sessions, key events, engagement seconds].
+  paidLanding: async (run) => topPerMonth(await run({ dimensions: ["yearMonth", "landingPage"], metrics: ["sessions", "engagedSessions", "keyEvents", "userEngagementDuration"], orderBy: "sessions", limit: 2000, filter: { field: "sessionDefaultChannelGroup", values: ["Paid Social"] } }), 15),
 };
 export const WEB_REPORT_NAMES = Object.keys(REPORTS);
 
