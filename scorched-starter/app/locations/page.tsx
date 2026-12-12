@@ -58,8 +58,43 @@ export default async function LocationsPage() {
       <div className="mt-14">
         <Pricing />
       </div>
+
+      {/* The same address, phone and hours as above in the form search engines
+          and AI assistants read, so they quote them instead of guessing. */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(
+            // Only studios that are open today: one taking bookings ahead of its
+            // opening would otherwise be described as open with hours.
+            locations.flatMap((loc, i) =>
+              loc.is_bookable && loc.address && !isBeforeFirstBookableDate(todayInDenverYmd(), loc.key) ? [studioSchema(loc, hoursByKey[i])] : []
+            )
+          ).replace(/</g, "\\u003c"),
+        }}
+      />
     </main>
   );
+}
+
+function studioSchema(loc: LocationRecord, hours: PublicDayHours[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "EntertainmentBusiness",
+    name: `Scorched Studio ${loc.name}`,
+    description: "Hands-on woodburning studio for date nights, team events, and private groups. Entry is $15 plus the price of the project you pick.",
+    url: `https://www.scorchedstudio.com/locations#${loc.key}`,
+    address: loc.address,
+    ...(loc.phone ? { telephone: loc.phone } : {}),
+    priceRange: "$",
+    openingHoursSpecification: hours.filter((d) => d.is_open).map((d) => ({
+      "@type": "OpeningHoursSpecification",
+      dayOfWeek: DAY_LABELS[d.weekday],
+      opens: d.open_time.slice(0, 5),
+      closes: d.close_time.slice(0, 5),
+    })),
+    potentialAction: { "@type": "ReserveAction", target: "https://www.scorchedstudio.com/book" },
+  };
 }
 
 // Collapse consecutive days with identical hours into one row, so a studio
