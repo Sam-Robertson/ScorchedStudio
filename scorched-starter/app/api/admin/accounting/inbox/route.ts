@@ -13,7 +13,7 @@ import { getSupabase } from "@/lib/supabase";
 import { buildLinesForBankRule } from "@/lib/accounting/posting";
 import { classifyUnreviewed } from "@/lib/accounting/classify-job";
 import type { CategorizationRule } from "@/lib/accounting/rules";
-import { buildHistoryIndex, suggestFor, suggestFromPlaidCategory } from "@/lib/accounting/suggest";
+import { buildHistoryIndex, suggestCardFromFeed, suggestFor, suggestFromPlaidCategory, type CardFeedPayment } from "@/lib/accounting/suggest";
 
 const CAPEX_SUGGESTION_THRESHOLD = 1000;
 
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     const sb = getSupabase();
     const { data, error } = await sb
       .from("bank_transactions")
-      .select("*, bank_accounts(name, mask, accounts(code,name)), locations(key,name), categorization_rules(id,template,match_regex)")
+      .select("*, bank_accounts(name, mask, kind, accounts(code,name)), locations(key,name), categorization_rules(id,template,match_regex)")
       .eq("status", "unreviewed")
       .order("date", { ascending: false })
       .limit(200);
@@ -80,6 +80,31 @@ export async function GET(req: NextRequest) {
     const { data: accts } = await sb.from("accounts").select("code, name").eq("active", true);
     const accountNames = new Map((accts ?? []).map((a) => [a.code as string, a.name as string]));
 
+    // Payments received on the card feeds around the dates in the inbox, so a
+    // checking payment to a card issuer can be matched to the card it paid
+    // (see suggestCardFromFeed). Card-side payment rows are usually ignored,
+    // so status is not filtered.
+    const cardPayments: CardFeedPayment[] = [];
+    const outflowDates = (data ?? []).filter((t) => t.bank_accounts?.kind === "depository" && t.amount > 0).map((t) => t.date as string).sort();
+    if (outflowDates.length > 0) {
+      const shift = (ymd: string, days: number) => new Date(Date.parse(`${ymd}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+      const { data: feed, error: feedErr } = await sb
+        .from("bank_transactions")
+        .select("date, amount, bank_accounts!inner(kind, accounts(code, name))")
+        .eq("bank_accounts.kind", "credit")
+        .lt("amount", 0)
+        .eq("pending", false)
+        .ilike("name", "%payment%")
+        .gte("date", shift(outflowDates[0], -7))
+        .lte("date", shift(outflowDates[outflowDates.length - 1], 7))
+        .limit(1000);
+      if (feedErr) console.error("ACCOUNTING_INBOX_CARD_FEED_ERROR", feedErr);
+      for (const f of (feed ?? []) as unknown as { date: string; amount: number; bank_accounts: { accounts: { code: string; name: string } | null } | null }[]) {
+        const account = f.bank_accounts?.accounts;
+        if (account) cardPayments.push({ date: f.date, amount: Number(f.amount), accountCode: account.code, accountName: account.name });
+      }
+    }
+
     // §6 priority-90 heuristic: any large debit at a merchant no rule
     // recognized is a candidate fixed-asset purchase worth a second look —
     // this is a UI hint, not an auto-applied template (fixed_assets register
@@ -88,8 +113,9 @@ export async function GET(req: NextRequest) {
       // An "inbox" rule only says "a human decides"; still offer a guess for those.
       const guessable = !t.categorization_rules || t.categorization_rules.template === "inbox";
       const plaidCategory = (t.raw as { personal_finance_category?: { primary?: string; detailed?: string } } | null)?.personal_finance_category;
+      const cardSuggestion = guessable && t.bank_accounts?.kind === "depository" ? suggestCardFromFeed({ date: t.date, amount: t.amount }, cardPayments) : null;
       const historySuggestion = guessable
-        ? suggestFor(t.name, t.merchant_name, historyIndex) ?? suggestFromPlaidCategory(plaidCategory, t.amount, accountNames)
+        ? cardSuggestion ?? suggestFor(t.name, t.merchant_name, historyIndex) ?? suggestFromPlaidCategory(plaidCategory, t.amount, accountNames)
         : null;
       return {
         ...t,

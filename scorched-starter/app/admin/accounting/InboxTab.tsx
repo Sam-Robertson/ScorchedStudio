@@ -28,7 +28,7 @@ type InboxTxn = {
   bank_accounts: { name: string; mask: string | null; accounts: { code: string; name: string } | null } | null;
   locations: { key: string; name: string } | null;
   categorization_rules: { id: string; template: string; match_regex: string } | null;
-  historySuggestion: { template: string; targetAccountCode: string | null; targetAccountName: string | null; confidence: "exact" | "fuzzy" | "plaid" } | null;
+  historySuggestion: { template: string; targetAccountCode: string | null; targetAccountName: string | null; confidence: "exact" | "fuzzy" | "plaid" | "card" } | null;
 };
 
 function fmtMoney(n: number) {
@@ -205,7 +205,7 @@ export default function InboxTab({ token, accounts }: { token: string; accounts:
                     <span className={`${vulfMono.className} text-[10px] tracking-widest uppercase px-2 py-0.5 rounded-full bg-blue-50 text-blue-600`}>
                       Best guess: {t.historySuggestion.template}
                       {t.historySuggestion.targetAccountName ? ` → ${t.historySuggestion.targetAccountName}` : ""}
-                      {t.historySuggestion.confidence === "fuzzy" ? " (fuzzy)" : t.historySuggestion.confidence === "plaid" ? " (bank category)" : ""}
+                      {t.historySuggestion.confidence === "fuzzy" ? " (fuzzy)" : t.historySuggestion.confidence === "plaid" ? " (bank category)" : t.historySuggestion.confidence === "card" ? " (matches the card's payment)" : ""}
                     </span>
                   )}
                   {t.suggestCapex && (

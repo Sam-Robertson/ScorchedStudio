@@ -18,7 +18,7 @@ export type Suggestion = {
   template: string;
   targetAccountCode: string | null;
   targetAccountName: string | null;
-  confidence: "exact" | "fuzzy" | "plaid";
+  confidence: "exact" | "fuzzy" | "plaid" | "card";
 };
 
 const STOPWORDS = new Set([
@@ -149,4 +149,31 @@ export function suggestFromPlaidCategory(
   const code = (category.detailed && PLAID_DETAILED[category.detailed]) || (category.primary && PLAID_PRIMARY[category.primary]);
   if (!code || !accountNames.has(code)) return null;
   return { template: "expense", targetAccountCode: code, targetAccountName: accountNames.get(code)!, confidence: "plaid" };
+}
+
+// ── Card payments: read the answer off the card's own feed ──────────────────
+// A payment to a card issuer leaves checking with the same description
+// whichever of that issuer's cards it paid, so history can only guess (two
+// Amex autopays were filed against the wrong Amex card that way). The card's
+// feed does know: the same amount shows up there as a payment within a few
+// days. Suggest a card only when exactly one card received that amount, and
+// let it outrank the history guess.
+export type CardFeedPayment = { date: string; amount: number; accountCode: string; accountName: string };
+
+const CARD_PAYMENT_WINDOW_DAYS = 5;
+
+export function suggestCardFromFeed(txn: { date: string; amount: number }, cardPayments: CardFeedPayment[]): Suggestion | null {
+  if (txn.amount <= 0) return null; // positive = money out (Plaid convention)
+  const cents = Math.round(txn.amount * 100);
+  const day = Date.parse(`${txn.date}T00:00:00Z`);
+  const cards = new Map<string, string>();
+  for (const p of cardPayments) {
+    if (Math.round(-p.amount * 100) !== cents) continue;
+    const gapDays = Math.abs(Date.parse(`${p.date}T00:00:00Z`) - day) / 86_400_000;
+    if (gapDays > CARD_PAYMENT_WINDOW_DAYS) continue;
+    cards.set(p.accountCode, p.accountName);
+  }
+  if (cards.size !== 1) return null;
+  const [[targetAccountCode, targetAccountName]] = [...cards];
+  return { template: "card_payoff", targetAccountCode, targetAccountName, confidence: "card" };
 }
