@@ -29,6 +29,18 @@ export type SettlementSummary = {
   admissionSeats: number;
 };
 
+// An order whose every tender is "OTHER" was paid outside Square: an invoice
+// marked paid for a wire or a check, say. That money reaches the bank on its
+// own and is recorded from the bank feed, so counting the order here as well
+// doubles the revenue and leaves a balance in Square Clearing that no payout
+// will ever clear (a $5,355.05 event invoice did exactly that in December
+// 2026). Its sales tax is not recorded here either; split it out when the
+// bank deposit is categorised.
+export function paidOutsideSquare(order: { tenders?: { type?: string }[] }): boolean {
+  const tenders = order.tenders ?? [];
+  return tenders.length > 0 && tenders.every((t) => t.type === "OTHER");
+}
+
 export const SUMMARY_VERSION = 1 as const;
 
 export function summarizeSquareOrders(orders: SquareOrderLike[] | undefined): SettlementSummary {

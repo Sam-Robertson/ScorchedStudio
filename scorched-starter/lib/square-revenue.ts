@@ -16,6 +16,7 @@
 //      exclusion is needed for that side; the underlying items' revenue is
 //      already correctly included.
 import { squareFetch } from "@/lib/square";
+import { paidOutsideSquare } from "@/lib/accounting/settlement-summary";
 import { denverDayRangeUTC } from "@/lib/timezone";
 
 type Money = { amount?: number; currency?: string } | null | undefined;
@@ -31,6 +32,7 @@ type SquareLineItem = {
 
 type SquareOrder = {
   id: string;
+  tenders?: { type?: string }[];
   total_discount_money?: Money;
   total_tax_money?: Money;
   total_tip_money?: Money;
@@ -174,6 +176,7 @@ export async function getSquareDailySettlement(locationId: string, dateStr: stri
   let taxCents = 0;
   let tipsCents = 0;
   for (const o of orders) {
+    if (paidOutsideSquare(o)) continue;
     // A gift card line is kept out of gross sales as a liability, so its
     // discount has to stay out of `discounts` too. Subtracting one without
     // the other drove net sales negative on days when cards were comped:

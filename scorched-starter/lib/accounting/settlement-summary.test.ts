@@ -19,3 +19,13 @@ test("summarizeSquareOrders counts completed orders, skips gift cards, and spots
   assert.equal(s.admissionOrders, 1);
   assert.equal(s.admissionSeats, 3);
 });
+
+test("paidOutsideSquare is true only when every tender is OTHER", async () => {
+  const { paidOutsideSquare } = await import("./settlement-summary.ts");
+  assert.equal(paidOutsideSquare({ tenders: [{ type: "OTHER" }] }), true); // invoice marked paid by wire or check
+  assert.equal(paidOutsideSquare({ tenders: [{ type: "CARD" }] }), false);
+  assert.equal(paidOutsideSquare({ tenders: [{ type: "CASH" }] }), false);
+  assert.equal(paidOutsideSquare({ tenders: [{ type: "OTHER" }, { type: "CARD" }] }), false);
+  assert.equal(paidOutsideSquare({ tenders: [] }), false); // $0 orders carry no tender
+  assert.equal(paidOutsideSquare({}), false);
+});

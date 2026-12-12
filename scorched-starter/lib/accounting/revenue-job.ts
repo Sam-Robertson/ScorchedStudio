@@ -9,7 +9,7 @@ import { getSupabase } from "@/lib/supabase";
 import { getSquareDailySettlement } from "@/lib/square-revenue";
 import { getStripeDailySettlement } from "@/lib/stripe-revenue";
 import { revenueSettlement } from "@/lib/accounting/templates";
-import { summarizeSquareOrders } from "@/lib/accounting/settlement-summary";
+import { paidOutsideSquare, summarizeSquareOrders } from "@/lib/accounting/settlement-summary";
 
 // Only one Square location exists today (Orem). SLC gets a second entry
 // here once it opens and has its own Square location.
@@ -120,6 +120,9 @@ export async function postSquareRevenueForDay(squareLocationId: string, location
     settlement.raw.refunds.length > 0 ||
     settlement.raw.giftCardActivities.length > 0;
   if (!hadActivity) return { status: "skipped_no_activity" };
+  // A day whose only order was paid outside Square has nothing to post.
+  const nothingToPost = [settlement.grossSales, settlement.discounts, settlement.returns, settlement.taxCollected, settlement.giftCardSales, settlement.giftCardRedeemed, settlement.processingFees].every((n) => n === 0);
+  if (nothingToPost) return { status: "skipped_no_activity" };
 
   return postSettlement("square", "1100", locationKey, dateStr, {
     grossSales: settlement.grossSales,
@@ -133,7 +136,8 @@ export async function postSquareRevenueForDay(squareLocationId: string, location
     processingFees: settlement.processingFees,
     cashCollected: settlement.cashCollected,
     // raw.summary is what the reports read; the full payload stays for audit.
-    raw: { ...settlement.raw, summary: summarizeSquareOrders(settlement.raw.orders) },
+    // Orders paid outside Square stay in raw.orders for audit but out of the summary.
+    raw: { ...settlement.raw, summary: summarizeSquareOrders(settlement.raw.orders.filter((o) => !paidOutsideSquare(o))) },
   });
 }
 
