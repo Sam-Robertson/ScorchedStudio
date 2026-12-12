@@ -42,12 +42,20 @@ export async function GET(req: NextRequest) {
     }
 
     if (format === "transactions-csv") {
-      const { data: lines, error } = await sb
-        .from("journal_lines")
-        .select("amount, memo, journal_entries!inner(entry_date, memo, template, source), accounts(code, name, type)")
-        .gte("journal_entries.entry_date", `${year}-01-01`)
-        .lte("journal_entries.entry_date", `${year}-12-31`);
-      if (error) throw new Error(error.message);
+      // Paged: one request returns at most 1,000 rows and a year has several thousand.
+      const lines: unknown[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await sb
+          .from("journal_lines")
+          .select("amount, memo, journal_entries!inner(entry_date, memo, template, source), accounts(code, name, type)")
+          .gte("journal_entries.entry_date", `${year}-01-01`)
+          .lte("journal_entries.entry_date", `${year}-12-31`)
+          .order("id")
+          .range(from, from + 999);
+        if (error) throw new Error(error.message);
+        lines.push(...(data ?? []));
+        if (!data || data.length < 1000) break;
+      }
 
       type Row = {
         amount: number;

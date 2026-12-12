@@ -9,6 +9,20 @@ import { getAccounts, getDecryptedAccessToken } from "@/lib/plaid";
 
 const CLEARING_CODES = ["1100", "1110", "2300"];
 
+// An account's balance is the sum of all its lines. PostgREST returns at most
+// 1,000 rows per request, so read in pages or a busy account silently loses the rest
+// (Square Clearing was at 989 lines when this was written).
+async function ledgerSum(sb: ReturnType<typeof getSupabase>, accountId: string): Promise<number> {
+  let cents = 0;
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("journal_lines").select("amount").eq("account_id", accountId).order("id").range(from, from + 999);
+    if (error) throw new Error(error.message);
+    for (const l of data ?? []) cents += Math.round(Number(l.amount) * 100);
+    if (!data || data.length < 1000) break;
+  }
+  return cents / 100;
+}
+
 export async function GET(req: NextRequest) {
   if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
@@ -35,8 +49,7 @@ export async function GET(req: NextRequest) {
 
     const rows = [];
     for (const b of bankAccounts ?? []) {
-      const { data: lines } = await sb.from("journal_lines").select("amount").eq("account_id", b.ledger_account_id);
-      const sum = (lines ?? []).reduce((s, l) => s + Number(l.amount), 0);
+      const sum = await ledgerSum(sb, b.ledger_account_id);
       const ledgerBalance = b.kind === "credit" ? -sum : sum;
       const plaidBalance = balancesByPlaidAccountId.get(b.plaid_account_id) ?? null;
       rows.push({
@@ -56,8 +69,7 @@ export async function GET(req: NextRequest) {
     for (const code of CLEARING_CODES) {
       const { data: account } = await sb.from("accounts").select("id,code,name").eq("code", code).single();
       if (!account) continue;
-      const { data: lines } = await sb.from("journal_lines").select("amount").eq("account_id", account.id);
-      const balance = (lines ?? []).reduce((s, l) => s + Number(l.amount), 0);
+      const balance = await ledgerSum(sb, account.id);
       clearing.push({ code: account.code, name: account.name, balance });
     }
 
