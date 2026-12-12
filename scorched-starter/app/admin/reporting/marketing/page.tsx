@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { vulfMono } from "@/app/fonts";
 import { useAdminSession } from "@/lib/adminSession";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { MarketingReport } from "@/lib/marketing-report";
+import type { MarketingMonth, MarketingReport } from "@/lib/marketing-report";
 import { ReportPage } from "@/components/admin/reporting/ui";
 
 // Categorical slots 1 and 2 of the validated chart palette.
@@ -24,6 +24,25 @@ const LOCATIONS = [
   { key: "slc", label: "Salt Lake City" },
 ] as const;
 
+// Which bookings the page counts against ad spend. "said" is what the customer
+// picked on the booking form; "links" and "ads" are measured from the link the
+// booking arrived through, which only exists from report.linksFrom on (null
+// before that).
+const BASES = [
+  { key: "all", chip: "All bookings", tile: "All bookings", column: "All bookings" },
+  { key: "said", chip: "Said Instagram or TikTok", tile: "Bookings that said Instagram or TikTok", column: "Said Instagram or TikTok" },
+  { key: "links", chip: "Tapped a social link", tile: "Bookings through a social link", column: "Social links" },
+  { key: "ads", chip: "Tapped an ad", tile: "Bookings through an ad link", column: "Ad links" },
+] as const;
+type Basis = (typeof BASES)[number]["key"];
+
+function counted(m: MarketingMonth, basis: Basis): { bookings: number; guests: number } | null {
+  if (basis === "all") return { bookings: m.bookings, guests: m.guests };
+  if (basis === "said") return { bookings: m.social.bookings, guests: m.social.guests };
+  if (!m.links) return null;
+  return basis === "links" ? m.links : { bookings: m.paidClicks, guests: m.paidGuests };
+}
+
 const AD_LINK_TAGS = "utm_source={{site_source_name}}&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}";
 
 const money0 = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
@@ -38,6 +57,7 @@ export default function MarketingReportPage() {
   const { token } = useAdminSession();
   const [months, setMonths] = useState<(typeof RANGES)[number]>(6);
   const [location, setLocation] = useState<(typeof LOCATIONS)[number]["key"]>("all");
+  const [basis, setBasis] = useState<Basis>("said");
   const [report, setReport] = useState<MarketingReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,14 +87,30 @@ export default function MarketingReportPage() {
     return t;
   }, [report]);
 
+  // The selected count, over the months that have it, with the ad spend of
+  // those same months so spend per booking compares like with like.
+  const picked = useMemo(() => {
+    if (!report) return null;
+    const p = { bookings: 0, guests: 0, spend: 0, monthsCounted: 0 };
+    for (const m of report.months) {
+      const c = counted(m, basis);
+      if (!c) continue;
+      p.bookings += c.bookings; p.guests += c.guests; p.spend += m.spend.total; p.monthsCounted += 1;
+    }
+    return p;
+  }, [report, basis]);
+  const base = BASES.find((b) => b.key === basis)!;
+  const linksSince = report ? new Date(`${report.linksFrom}T12:00:00Z`).toLocaleString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) : "";
+
   const chartData = useMemo(() => (report?.months ?? []).map((m) => ({
     label: monthLabel(m.month) + (m.partial ? "*" : ""),
     Meta: m.spend.meta, TikTok: m.spend.tiktok,
     Instagram: m.social.instagram, "TikTok bookings": m.social.tiktok,
-  })), [report]);
+    Bookings: counted(m, basis)?.bookings ?? 0,
+  })), [report, basis]);
 
   const price = report?.pricePerGuest ?? null;
-  const socialValue = totals && price != null ? totals.socialGuests * price : null;
+  const pickedValue = picked && price != null && picked.bookings > 0 ? picked.guests * price : null;
 
   return (
     <ReportPage
@@ -93,10 +129,17 @@ export default function MarketingReportPage() {
         ))}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 mb-6">
+        <span className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-400 mr-1`}>Count bookings as</span>
+        {BASES.map((b) => (
+          <Chip key={b.key} active={basis === b.key} onClick={() => setBasis(b.key)}>{b.chip}</Chip>
+        ))}
+      </div>
+
       {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
       {loading && !report && <p className={`${vulfMono.className} text-xs text-neutral-400`}>Loading…</p>}
 
-      {report && totals && (
+      {report && totals && picked && (
         <div className={loading ? "opacity-60 transition-opacity" : ""}>
           {/* Headline numbers */}
           <div className="grid gap-3 grid-cols-2 lg:grid-cols-4 mb-6">
@@ -106,19 +149,31 @@ export default function MarketingReportPage() {
               sub={`Meta ${money0(totals.meta)} · TikTok ${money0(totals.tiktok)}`}
             />
             <Tile
-              label="Bookings from social"
-              value={num(totals.social)}
-              sub={`said Instagram (${num(totals.instagram)}) or TikTok (${num(totals.tiktokBookings)}), of ${num(totals.bookings)} total`}
+              label={base.tile}
+              value={picked.monthsCounted > 0 ? num(picked.bookings) : "--"}
+              sub={
+                basis === "all" ? "every confirmed online booking, however the customer found us"
+                : basis === "said" ? `picked Instagram (${num(totals.instagram)}) or TikTok (${num(totals.tiktokBookings)}) on the booking form, of ${num(totals.bookings)} total`
+                : picked.monthsCounted === 0 ? `bookings only started saving their link on ${linksSince}`
+                : basis === "links" ? `tapped a link on Instagram, Facebook or TikTok before booking, ads and bio link together, since ${linksSince}`
+                : `tapped a tagged ad before booking, since ${linksSince}`
+              }
             />
             <Tile
-              label="Ad spend per social booking"
-              value={totals.social > 0 && totals.spend > 0 ? money2(totals.spend / totals.social) : "--"}
-              sub="includes organic followers, so the true cost per ad booking is higher"
+              label="Ad spend per booking"
+              value={picked.bookings > 0 && picked.spend > 0 ? money2(picked.spend / picked.bookings) : "--"}
+              sub={
+                basis === "all" ? "spread over every booking, most of which ads did not bring"
+                : basis === "said" ? "includes organic followers, so the true cost per ad booking is higher"
+                : basis === "links" ? `${money0(picked.spend)} of ads since ${linksSince.split(" ")[0]}, over bookings from any social link, including the unpaid bio link`
+                : picked.bookings > 0 ? `${money0(picked.spend)} of ads since ${linksSince.split(" ")[0]}, over bookings the ads can be shown to have brought`
+                : "no booking has come through a tagged ad link yet"
+              }
             />
             <Tile
-              label="Est. value of social bookings"
-              value={socialValue == null ? "--" : money0(socialValue)}
-              sub={socialValue == null ? "no online prepayments to price from" : `${num(totals.socialGuests)} guests at ${money2(price!)} each${totals.spend > 0 ? `, ${money2(socialValue / totals.spend)} per $1 of ads` : ""}`}
+              label="Est. value of these bookings"
+              value={pickedValue == null ? "--" : money0(pickedValue)}
+              sub={price == null ? "no online prepayments to price from" : pickedValue == null ? "no bookings counted this way yet" : `${num(picked.guests)} guests at ${money2(price)} each${picked.spend > 0 ? `, ${money2(pickedValue / picked.spend)} per $1 of ads` : ""}`}
             />
           </div>
 
@@ -157,7 +212,7 @@ export default function MarketingReportPage() {
                 </BarChart>
               </ResponsiveContainer>
             </ChartCard>
-            <ChartCard title="Bookings from social by month">
+            <ChartCard title={`${base.tile} by month`}>
               <ResponsiveContainer width="100%" height={220}>
                 <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                   <CartesianGrid stroke={GRID} vertical={false} />
@@ -165,8 +220,14 @@ export default function MarketingReportPage() {
                   <YAxis tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} width={32} allowDecimals={false} />
                   <Tooltip cursor={{ fill: "rgba(0,0,0,0.04)" }} />
                   <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
-                  <Bar dataKey="Instagram" stackId="b" fill={BLUE} stroke="#fff" strokeWidth={1} maxBarSize={36} />
-                  <Bar dataKey="TikTok bookings" name="TikTok" stackId="b" fill={ORANGE} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                  {basis === "said" ? (
+                    <>
+                      <Bar dataKey="Instagram" stackId="b" fill={BLUE} stroke="#fff" strokeWidth={1} maxBarSize={36} />
+                      <Bar dataKey="TikTok bookings" name="TikTok" stackId="b" fill={ORANGE} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                    </>
+                  ) : (
+                    <Bar dataKey="Bookings" name={base.column} fill={BLUE} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                  )}
                 </BarChart>
               </ResponsiveContainer>
             </ChartCard>
@@ -180,10 +241,10 @@ export default function MarketingReportPage() {
                   <th className="text-left font-normal px-4 py-3">Month</th>
                   <th className="font-normal px-3 py-3">Meta</th>
                   <th className="font-normal px-3 py-3">TikTok</th>
-                  <th className="font-normal px-3 py-3">Bookings</th>
-                  <th className="font-normal px-3 py-3">From social</th>
-                  <th className="font-normal px-3 py-3">Spend per social booking</th>
-                  <th className="font-normal px-4 py-3">From ad links</th>
+                  {BASES.map((b) => (
+                    <th key={b.key} className={`font-normal px-3 py-3 ${b.key === basis ? "text-neutral-900" : ""}`}>{b.column}</th>
+                  ))}
+                  <th className="font-normal px-4 py-3">Spend per booking</th>
                 </tr>
               </thead>
               <tbody className="tabular-nums">
@@ -194,10 +255,14 @@ export default function MarketingReportPage() {
                     </td>
                     <td className="px-3 py-2.5">{money0(m.spend.meta)}</td>
                     <td className="px-3 py-2.5">{money0(m.spend.tiktok)}</td>
-                    <td className="px-3 py-2.5">{num(m.bookings)}</td>
-                    <td className="px-3 py-2.5">{num(m.social.bookings)}</td>
-                    <td className="px-3 py-2.5">{m.social.bookings > 0 && m.spend.total > 0 ? money2(m.spend.total / m.social.bookings) : "--"}</td>
-                    <td className="px-4 py-2.5">{num(m.paidClicks)}</td>
+                    {BASES.map((b) => {
+                      const c = counted(m, b.key);
+                      return <td key={b.key} className={`px-3 py-2.5 ${b.key === basis ? "font-semibold text-neutral-900" : ""}`}>{c ? num(c.bookings) : "--"}</td>;
+                    })}
+                    <td className="px-4 py-2.5">{(() => {
+                      const c = counted(m, basis);
+                      return c && c.bookings > 0 && m.spend.total > 0 ? money2(m.spend.total / c.bookings) : "--";
+                    })()}</td>
                   </tr>
                 ))}
               </tbody>
@@ -226,9 +291,30 @@ export default function MarketingReportPage() {
             </div>
           </div>
 
+          {/* Links */}
+          <div className="rounded-xl border border-black/10 bg-white mb-4">
+            <p className="font-semibold text-sm px-4 pt-4">Links bookings came through</p>
+            <p className="text-xs text-neutral-500 px-4 mt-1">
+              The last tagged link the customer tapped in the 30 days before booking, saved since {linksSince}. Most bookings carry no link at all.
+            </p>
+            <div className="px-4 py-3 space-y-2">
+              {report.linkSources.length === 0 && <p className="text-sm text-neutral-500">No booking in this range came through a tagged link.</p>}
+              {report.linkSources.map((l) => (
+                <div key={l.label} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="truncate text-neutral-800">
+                    {l.label}
+                    <span className="text-neutral-400"> · {l.kind === "ad" ? "paid ad" : l.kind === "social" ? "social, not paid" : "not social"}</span>
+                  </span>
+                  <span className="tabular-nums text-neutral-600">{num(l.bookings)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <p className="text-xs text-neutral-500 max-w-3xl">
             Ad spend comes from the bank feed in the accounting ledger{report.ledgerThrough ? `, which has ad charges through ${report.ledgerThrough}` : ""}, so the current month fills in as charges post.
-            Spend is studio-wide even when one studio is selected. Estimated value prices every guest at the average
+            Spend is studio-wide even when one studio is selected. Spend per booking uses whichever count is selected above;
+            the two link counts are measured from the link saved with each booking and show -- for months before {linksSince}. Estimated value prices every guest at the average
             online prepayment, since most guests pay at the studio. * marks the month in progress.
           </p>
         </div>

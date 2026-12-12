@@ -103,6 +103,21 @@ export function isLinkInBio(a: AttributionLike | null | undefined): boolean {
   return a?.utm_content === "link_in_bio";
 }
 
+// The day bookings started saving the link they arrived through. Earlier
+// bookings have no link data at all, which is not the same as "no link".
+export const ATTRIBUTION_LIVE_FROM = "2026-11-02";
+
+// A booking that arrived through a link on Instagram, Facebook or TikTok,
+// paid or not: an ad, the bio link, a story link. Measured from the link, not
+// from what the customer picked on the form.
+const SOCIAL_SOURCE = /^(ig|instagram|fb|facebook|meta|tiktok|tt)$/i;
+
+export function isSocialLink(a: (AttributionLike & { utm_source?: string | null }) | null | undefined): boolean {
+  if (!a) return false;
+  if (a.utm_source && SOCIAL_SOURCE.test(a.utm_source)) return true;
+  return a.click_id_kind === "meta" || a.click_id_kind === "tiktok";
+}
+
 // Reads the campaign parameters off a URL. Returns null when the visit carried
 // none, so an organic page view never overwrites a remembered ad click.
 export function attributionFromUrl(href: string, now: Date = new Date()): Attribution | null {

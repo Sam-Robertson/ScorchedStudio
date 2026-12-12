@@ -7,7 +7,7 @@
 // month and by how the customer found us. No customer names, no P&L.
 import { getSupabase } from "@/lib/supabase";
 import { denverDateKey, todayInDenverYmd } from "@/lib/timezone";
-import { isLinkInBio, isPaidAttribution } from "@/lib/attribution";
+import { ATTRIBUTION_LIVE_FROM, isLinkInBio, isPaidAttribution, isSocialLink } from "@/lib/attribution";
 import { webReport } from "@/lib/ga-report";
 
 const MARKETING_ACCOUNT = "6200";
@@ -32,7 +32,12 @@ export type MarketingMonth = {
   guests: number;
   social: { bookings: number; guests: number; instagram: number; tiktok: number };
   paidClicks: number; // bookings that arrived through a tagged ad link
+  paidGuests: number;
   linkInBio: number; // bookings that arrived through the Instagram bio link
+  // Bookings that arrived through any Instagram, Facebook or TikTok link (ads
+  // and the bio link included), measured from the link saved with the
+  // booking. Null for months before links were saved.
+  links: null | { bookings: number; guests: number };
   onlineRevenue: number; // dollars actually prepaid online, all bookings
 };
 
@@ -44,6 +49,9 @@ export type MarketingReport = {
   pricePerGuest: number | null;
   sources: { source: string; bookings: number; guests: number }[];
   ledgerThrough: string | null; // latest ledger date carrying an ad charge
+  linksFrom: string; // YYYY-MM-DD bookings started saving their link
+  // Every link bookings in the window arrived through, most bookings first.
+  linkSources: { label: string; kind: "ad" | "social" | "other"; bookings: number }[];
   // Website visits by channel from Google Analytics, studio-wide, per month in
   // the window. Null when GA is not connected. Bookings are booking_confirmed
   // events in the same visit, so a click that books later on another browser
@@ -107,7 +115,9 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
     guests: 0,
     social: { bookings: 0, guests: 0, instagram: 0, tiktok: 0 },
     paidClicks: 0,
+    paidGuests: 0,
     linkInBio: 0,
+    links: k >= ATTRIBUTION_LIVE_FROM.slice(0, 7) ? { bookings: 0, guests: 0 } : null,
     onlineRevenue: 0,
   }]));
 
@@ -132,13 +142,13 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
   // ── Bookings ── (paged: PostgREST caps a response at 1000 rows)
   type B = {
     created_at: string; party_size: number; amount_paid: number; referral_source: string | null;
-    utm_medium: string | null; utm_content: string | null; click_id_kind: string | null;
+    utm_source: string | null; utm_medium: string | null; utm_content: string | null; click_id_kind: string | null;
   };
   const bookings: B[] = [];
   for (let page = 0; ; page++) {
     let q = sb
       .from("bookings")
-      .select("created_at, party_size, amount_paid, referral_source, utm_medium, utm_content, click_id_kind")
+      .select("created_at, party_size, amount_paid, referral_source, utm_source, utm_medium, utm_content, click_id_kind")
       .eq("status", "confirmed")
       .gte("created_at", fromUtc)
       .order("created_at", { ascending: true })
@@ -151,6 +161,7 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
   }
 
   const sources = new Map<string, { bookings: number; guests: number }>();
+  const linkSources = new Map<string, MarketingReport["linkSources"][number]>();
   let prepaidCents = 0;
   let prepaidGuests = 0;
   for (const b of bookings) {
@@ -167,8 +178,16 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
       row.social.guests += guests;
       if (src === "Instagram") row.social.instagram += 1; else row.social.tiktok += 1;
     }
-    if (isPaidAttribution(b)) row.paidClicks += 1;
+    if (isPaidAttribution(b)) { row.paidClicks += 1; row.paidGuests += guests; }
     if (isLinkInBio(b)) row.linkInBio += 1;
+    if (row.links && isSocialLink(b)) { row.links.bookings += 1; row.links.guests += guests; }
+    if (b.utm_source || b.click_id_kind) {
+      const paid = isPaidAttribution(b);
+      const label = paid ? `Ad link (${b.utm_source ?? b.click_id_kind})` : isLinkInBio(b) ? "Instagram bio link" : b.utm_source ?? `${b.click_id_kind} link`;
+      const entry = linkSources.get(label) ?? { label, kind: paid ? "ad" : isSocialLink(b) ? "social" : "other", bookings: 0 };
+      entry.bookings += 1;
+      linkSources.set(label, entry);
+    }
     const s = sources.get(src) ?? { bookings: 0, guests: 0 };
     s.bookings += 1;
     s.guests += guests;
@@ -193,5 +212,7 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
       .map(([source, v]) => ({ source, ...v }))
       .sort((a, b) => b.bookings - a.bookings),
     ledgerThrough,
+    linksFrom: ATTRIBUTION_LIVE_FROM,
+    linkSources: [...linkSources.values()].sort((a, b) => b.bookings - a.bookings),
   };
 }
