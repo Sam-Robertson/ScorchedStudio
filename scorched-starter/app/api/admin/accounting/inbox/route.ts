@@ -12,7 +12,7 @@ import { requireAdmin } from "@/lib/admin-session";
 import { getSupabase } from "@/lib/supabase";
 import { buildLinesForBankRule } from "@/lib/accounting/posting";
 import { classifyUnreviewed } from "@/lib/accounting/classify-job";
-import type { CategorizationRule } from "@/lib/accounting/rules";
+import { directionOf, ruleRegexFromName, type CategorizationRule } from "@/lib/accounting/rules";
 import { buildHistoryIndex, suggestCardFromFeed, suggestFor, suggestFromPlaidCategory, type CardFeedPayment } from "@/lib/accounting/suggest";
 
 const CAPEX_SUGGESTION_THRESHOLD = 1000;
@@ -202,19 +202,23 @@ export async function POST(req: NextRequest) {
     }
 
     let ruleId: string | null = null;
-    if (createRule && txn.name) {
+    // No rule for a card payment: the same description pays whichever card,
+    // so a rule would file every later payment against this one.
+    if (createRule && txn.name && template !== "card_payoff") {
       let targetAccountId: string | null = null;
       if (typeof targetAccountCode === "string") {
         const { data: acc } = await sb.from("accounts").select("id").eq("code", targetAccountCode).single();
         targetAccountId = acc?.id ?? null;
       }
-      const escapedName = txn.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const { data: newRule, error: ruleErr } = await sb
         .from("categorization_rules")
         .insert({
           priority: 100,
           match_field: "name",
-          match_regex: escapedName,
+          match_regex: ruleRegexFromName(txn.name),
+          // Money in and money out at the same vendor are different things
+          // (a Square deposit and a Square payroll debit).
+          direction: directionOf(txn.amount),
           template,
           target_account_id: targetAccountId,
           location_id: txn.location_id,

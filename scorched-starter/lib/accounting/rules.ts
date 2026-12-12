@@ -63,6 +63,24 @@ export function ruleMatchesTransaction(rule: CategorizationRule, txn: MatchableT
   return regex.test(field);
 }
 
+// The pattern a rule created from an Inbox decision should match on. The
+// whole description never recurs: an ACH line carries a trace number and
+// dates, a card charge an order or phone number, so a rule made from it
+// matched that one transaction and nothing after. Keep the stable parts (who
+// was paid and, for ACH, what the payment was called) and let digits vary.
+export function ruleRegexFromName(name: string): string {
+  const esc = (s: string) => s.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+").replace(/\d+/g, "\\d+");
+  const co = name.match(/ORIG CO NAME:\s*(.+?)\s*(?=ORIG ID:|DESC DATE:|CO ENTRY DESCR:|SEC:|TRACE#|EED:|IND ID:|IND NAME:|$)/i);
+  if (co) {
+    const descr = name.match(/CO ENTRY DESCR:\s*(.+?)\s*(?=SEC:|TRACE#|EED:|IND ID:|IND NAME:|ORIG ID:|$)/i);
+    // A description with digits in it is a date or batch id (Square deposits
+    // read "SQ261211"), so it identifies the day, not the kind of payment.
+    const kind = descr && !/\d/.test(descr[1]) ? `.*CO ENTRY DESCR:\\s*${esc(descr[1])}(?!\\w)` : "";
+    return `ORIG CO NAME:\\s*${esc(co[1])}(?!\\w)${kind}`;
+  }
+  return esc(name);
+}
+
 // First match wins, evaluated in ascending priority order.
 export function matchRule(txn: MatchableTransaction, rules: CategorizationRule[]): CategorizationRule | null {
   const sorted = [...rules].sort((a, b) => a.priority - b.priority);

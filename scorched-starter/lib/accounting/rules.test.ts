@@ -118,3 +118,34 @@ test("classify: any other template -> post", () => {
   const outcome = classify(txn({}), [r]);
   assert.equal(outcome.action, "post");
 });
+
+// ── ruleRegexFromName ───────────────────────────────────────────────────────
+const AMEX_1 = "ORIG CO NAME:AMERICAN EXPRESS ORIG ID:9493560001 DESC DATE:261113 CO ENTRY DESCR:ACH PMT SEC:CCD TRACE#:021000020207479 EED:261113 IND ID:A9884 IND NAME:SCORCHED STUDIO LLC AM TRN: 3170207479TC";
+const AMEX_2 = "ORIG CO NAME:AMERICAN EXPRESS ORIG ID:9493560001 DESC DATE:261125 CO ENTRY DESCR:ACH PMT SEC:CCD TRACE#:021000025257150 EED:261125 IND ID:A3322 IND NAME:SCORCHED STUDIO LLC AM TRN: 3295257150TC";
+const SQ_PAYROLL = "ORIG CO NAME:Square Inc ORIG ID:1465614445 DESC DATE:261207 CO ENTRY DESCR:PAYROLL SEC:CCD TRACE#:1 EED:261207 IND ID: IND NAME:SCORCHED STUDIO LLC TRN: 3412521753TC";
+const SQ_DEPOSIT = "ORIG CO NAME:Square Inc CO ENTRY DESCR:SQ261211 SEC:PPD ORIG ID:9424300002";
+
+test("ruleRegexFromName matches the next payment to the same vendor, not just this one", async () => {
+  const { ruleRegexFromName } = await import("./rules.ts");
+  const re = new RegExp(ruleRegexFromName(AMEX_1), "i");
+  assert.ok(re.test(AMEX_1));
+  assert.ok(re.test(AMEX_2));
+  assert.ok(!re.test(SQ_PAYROLL));
+});
+
+test("ruleRegexFromName keeps the kind of ACH payment apart when it is named", async () => {
+  const { ruleRegexFromName } = await import("./rules.ts");
+  const payroll = new RegExp(ruleRegexFromName(SQ_PAYROLL), "i");
+  assert.ok(payroll.test(SQ_PAYROLL));
+  assert.ok(!payroll.test(SQ_DEPOSIT));
+  // A dated description ("SQ261211") is dropped, so the rule is vendor-wide.
+  assert.equal(ruleRegexFromName(SQ_DEPOSIT), "ORIG CO NAME:\\s*Square\\s+Inc(?!\\w)");
+});
+
+test("ruleRegexFromName lets the numbers in a card or transfer description vary", async () => {
+  const { ruleRegexFromName } = await import("./rules.ts");
+  const rent = new RegExp(ruleRegexFromName("Online ACH Payment 11236533312 To UPParkway (_#####3510)"), "i");
+  assert.ok(rent.test("Online ACH Payment 11244344495 To UPParkway (_#####3510)"));
+  assert.ok(!rent.test("Online ACH Payment 11244344495 To SomeoneElse (_#####3510)"));
+  assert.ok(new RegExp(ruleRegexFromName("LOWES.COM 1-800-445-6937"), "i").test("LOWES.COM 1-800-445-6937"));
+});

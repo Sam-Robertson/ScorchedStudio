@@ -231,10 +231,12 @@ export default function InboxTab({ token, accounts }: { token: string; accounts:
                       </select>
                     )}
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-neutral-500">
-                    <input type="checkbox" checked={createRule} onChange={(e) => setCreateRule(e.target.checked)} />
-                    Create a rule so this merchant auto-posts next time
-                  </label>
+                  {template !== "card_payoff" && (
+                    <label className="flex items-center gap-2 text-xs text-neutral-500">
+                      <input type="checkbox" checked={createRule} onChange={(e) => setCreateRule(e.target.checked)} />
+                      Create a rule so this merchant auto-posts next time
+                    </label>
+                  )}
                   <div className="flex gap-2">
                     <button
                       onClick={() => submitCategorize(t)}
