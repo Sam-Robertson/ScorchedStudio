@@ -49,83 +49,55 @@ async function downloadAsPng(dataUrl: string, filename: string) {
   a.click();
 }
 
-function openPrintTab(job: JobWithProduct) {
+// Rules for the print sheet. On screen the sheet is hidden. While one is on the
+// page, printing shows only the sheet: the design at its real size in inches,
+// centered on a letter page, with the product name under it.
+const PRINT_CSS = `
+#print-sheet { display: none; }
+@media print {
+  @page { size: letter portrait; margin: 0; }
+  html:has(#print-sheet), html:has(#print-sheet) body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+  body:has(> #print-sheet) > *:not(#print-sheet) { display: none !important; }
+  #print-sheet { display: flex; flex-direction: column; align-items: center; padding-top: 0.25in; }
+  #print-sheet img { display: block; object-fit: contain; border: 0.5pt solid #ddd; }
+  #print-sheet p { margin-top: 6pt; font: 8pt 'Courier New', Courier, monospace; color: #555; letter-spacing: 0.04em; }
+}
+`;
+
+// Prints one job from this page, with no new tab and no download, so a phone
+// goes straight from the PRINT tap to its own print sheet. Resolves once the
+// print sheet closes (true), or never if the browser does not report that.
+// The sheet stays in the page afterwards because some phones report "closed"
+// while their print preview is still reading it; the next print replaces it.
+async function printJob(job: JobWithProduct): Promise<boolean> {
   const name = job.products?.name ?? "Product";
   const w = job.products?.width_in ?? 4;
   const h = job.products?.height_in ?? 4;
-  const label = `${name} — ${w}″W × ${h}″H`;
 
-  const win = window.open("", "_blank");
-  if (!win) return;
+  document.getElementById("print-sheet")?.remove();
+  const sheet = document.createElement("div");
+  sheet.id = "print-sheet";
+  const img = document.createElement("img");
+  img.src = job.image_base64;
+  img.alt = name;
+  img.style.width = `${w}in`;
+  img.style.height = `${h}in`;
+  const label = document.createElement("p");
+  label.textContent = `${name}, ${w} x ${h} in`;
+  sheet.append(img, label);
+  document.body.appendChild(sheet);
 
-  win.document.write(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>Print — ${name}</title>
-  <style>
-    @page { margin: 0; size: auto; }
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; background: #fff; }
-    .close-btn {
-      position: fixed;
-      top: 16px;
-      right: 16px;
-      background: #3A3A3A;
-      color: #fff;
-      border: none;
-      border-radius: 10px;
-      padding: 10px 18px;
-      font-family: 'Courier New', Courier, monospace;
-      font-size: 13px;
-      cursor: pointer;
-      letter-spacing: 0.05em;
-      z-index: 999;
-    }
-    .page {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      padding: 0.375in;
-    }
-    img {
-      display: block;
-      width: ${w}in;
-      height: ${h}in;
-      object-fit: contain;
-      border: 0.5pt solid #ddd;
-    }
-    .label {
-      margin-top: 6pt;
-      font-family: 'Courier New', Courier, monospace;
-      font-size: 8pt;
-      color: #555;
-      text-align: center;
-      letter-spacing: 0.04em;
-    }
-    @media print {
-      @page { margin: 0; }
-      .page { padding: 0.375in; }
-      .close-btn { display: none; }
-    }
-  </style>
-</head>
-<body>
-  <button class="close-btn" onclick="window.close()">✕ Close</button>
-  <div class="page">
-    <img src="${job.image_base64}" alt="${name}" />
-    <p class="label">${label}</p>
-  </div>
-  <script>
-    window.addEventListener('load', function () {
-      setTimeout(function () { window.print(); }, 300);
-    });
-  </script>
-</body>
-</html>`);
-  win.document.close();
+  // The image is already on screen as the thumbnail, so this is quick. Capped
+  // so the print call still counts as part of the tap.
+  await Promise.race([
+    img.decode().catch(() => undefined),
+    new Promise((r) => setTimeout(r, 1500)),
+  ]);
+
+  return new Promise<boolean>((resolve) => {
+    window.addEventListener("afterprint", () => resolve(true), { once: true });
+    window.print();
+  });
 }
 
 export default function PrintQueuePage() {
@@ -151,6 +123,8 @@ function PrintQueueDashboard({ token }: { token: string }) {
   const [marking, setMarking] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [locationFilter, setLocationFilter] = useState<"" | "orem" | "slc">("");
+  // The job PRINT just moved to Recently Printed, so one tap can bring it back.
+  const [justPrinted, setJustPrinted] = useState<{ id: string; name: string } | null>(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -189,6 +163,16 @@ function PrintQueueDashboard({ token }: { token: string }) {
     } finally {
       setMarking(null);
     }
+  }
+
+  // PRINT: open the print sheet, then move the job to Recently Printed when it
+  // closes. The browser cannot say whether the sheet was cancelled, so the
+  // notice offers Undo.
+  async function printAndMark(job: JobWithProduct) {
+    setJustPrinted(null);
+    await printJob(job);
+    await markPrinted(job.id);
+    setJustPrinted({ id: job.id, name: job.products?.name ?? "Design" });
   }
 
   async function restoreJob(id: string) {
@@ -244,8 +228,25 @@ function PrintQueueDashboard({ token }: { token: string }) {
         </div>
       </div>
 
+      <style>{PRINT_CSS}</style>
+
       {error && (
         <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3 mb-6">{error}</p>
+      )}
+
+      {justPrinted && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 text-sm text-neutral-800 bg-[#519A70]/10 border border-[#519A70]/30 rounded-lg px-4 py-3 mb-6"
+        >
+          <span>{justPrinted.name} moved to Recently Printed.</span>
+          <button
+            onClick={() => { restoreJob(justPrinted.id); setJustPrinted(null); }}
+            className={`${vulfMono.className} flex-shrink-0 rounded-lg border border-black/15 bg-white px-3 py-1.5 text-xs tracking-[0.12em] font-semibold text-neutral-700 hover:bg-neutral-50`}
+          >
+            DIDN&apos;T PRINT? UNDO
+          </button>
+        </div>
       )}
 
       {loading ? (
@@ -298,7 +299,7 @@ function PrintQueueDashboard({ token }: { token: string }) {
                   {/* Buttons: column on sm+, hidden here on mobile */}
                   <div className="hidden sm:flex flex-col gap-2 flex-shrink-0">
                     <button
-                      onClick={() => openPrintTab(job)}
+                      onClick={() => printAndMark(job)}
                       aria-label="Print"
                       className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl bg-[#884A20] px-4 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90`}
                     >
@@ -328,7 +329,7 @@ function PrintQueueDashboard({ token }: { token: string }) {
                 {/* Buttons: icon row on mobile only */}
                 <div className="sm:hidden flex gap-2 mt-3 pt-3 border-t border-black/5">
                   <button
-                    onClick={() => openPrintTab(job)}
+                    onClick={() => printAndMark(job)}
                     aria-label="Print"
                     className={`${vulfMono.className} flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#884A20] py-2.5 text-xs tracking-[0.12em] text-white font-semibold hover:opacity-90`}
                   >
