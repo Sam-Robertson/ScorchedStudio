@@ -9,7 +9,7 @@ import { vulfMono } from "@/app/fonts";
 import { useAdminSession } from "@/lib/adminSession";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { MarketingMonth, MarketingReport } from "@/lib/marketing-report";
-import { ReportPage } from "@/components/admin/reporting/ui";
+import { ReportPage, tooltipStyle } from "@/components/admin/reporting/ui";
 
 // Categorical slots 1 and 2 of the validated chart palette.
 const BLUE = "#257de0";
@@ -207,7 +207,7 @@ Meta already marks ad visits as paid, so this is a real count, not missing track
                   <CartesianGrid stroke={GRID} vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} width={48} tickFormatter={(v) => money0(v)} />
-                  <Tooltip formatter={(v) => money2(Number(v))} cursor={{ fill: "rgba(0,0,0,0.04)" }} />
+                  <Tooltip {...tooltipStyle} formatter={(v) => money2(Number(v))} />
                   <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
                   <Bar dataKey="Meta" stackId="s" fill={BLUE} stroke="#fff" strokeWidth={1} maxBarSize={36} />
                   <Bar dataKey="TikTok" stackId="s" fill={ORANGE} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} maxBarSize={36} />
@@ -220,7 +220,7 @@ Meta already marks ad visits as paid, so this is a real count, not missing track
                   <CartesianGrid stroke={GRID} vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 11, fill: MUTED }} axisLine={false} tickLine={false} width={32} allowDecimals={false} />
-                  <Tooltip cursor={{ fill: "rgba(0,0,0,0.04)" }} />
+                  <Tooltip {...tooltipStyle} />
                   <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
                   {basis === "said" ? (
                     <>
