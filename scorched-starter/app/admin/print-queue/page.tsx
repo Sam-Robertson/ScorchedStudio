@@ -69,7 +69,7 @@ const PRINT_CSS = `
 // print sheet closes (true), or never if the browser does not report that.
 // The sheet stays in the page afterwards because some phones report "closed"
 // while their print preview is still reading it; the next print replaces it.
-function printJob(job: JobWithProduct): Promise<boolean> {
+function printJob(job: JobWithProduct, onNotOpened?: () => void): Promise<boolean> {
   const name = job.products?.name ?? "Product";
   const w = job.products?.width_in ?? 4;
   const h = job.products?.height_in ?? 4;
@@ -90,10 +90,30 @@ function printJob(job: JobWithProduct): Promise<boolean> {
   // No waiting before print(): iPhone and iPad Safari ignore print() unless it
   // runs in the same tap, and any await loses that. The image is already on
   // screen as the thumbnail, so it is decoded in time for the print preview.
+  //
+  // Some setups ignore print() without any error (an iPad running the site
+  // from a home-screen icon, or a page still on older code). If the print
+  // sheet has not opened 2 seconds after the tap, onNotOpened runs so the page
+  // can say so instead of doing nothing.
   return new Promise<boolean>((resolve) => {
-    window.addEventListener("afterprint", () => resolve(true), { once: true });
+    let opened = false;
+    const markOpened = () => { opened = true; };
+    window.addEventListener("beforeprint", markOpened, { once: true });
+    window.addEventListener("afterprint", () => {
+      opened = true;
+      window.removeEventListener("beforeprint", markOpened);
+      resolve(true);
+    }, { once: true });
     window.print();
+    setTimeout(() => { if (!opened) onNotOpened?.(); }, 2000);
   });
+}
+
+// True when the site runs from a home-screen icon instead of in Safari.
+function isHomeScreenApp(): boolean {
+  if (typeof window === "undefined") return false;
+  return (navigator as Navigator & { standalone?: boolean }).standalone === true
+    || window.matchMedia("(display-mode: standalone)").matches;
 }
 
 export default function PrintQueuePage() {
@@ -121,6 +141,8 @@ function PrintQueueDashboard({ token }: { token: string }) {
   const [locationFilter, setLocationFilter] = useState<"" | "orem" | "slc">("");
   // The job PRINT just moved to Recently Printed, so one tap can bring it back.
   const [justPrinted, setJustPrinted] = useState<{ id: string; name: string } | null>(null);
+  // PRINT was tapped but this device never opened its print sheet.
+  const [printDidNotOpen, setPrintDidNotOpen] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -166,7 +188,9 @@ function PrintQueueDashboard({ token }: { token: string }) {
   // notice offers Undo.
   async function printAndMark(job: JobWithProduct) {
     setJustPrinted(null);
-    await printJob(job);
+    setPrintDidNotOpen(false);
+    await printJob(job, () => setPrintDidNotOpen(true));
+    setPrintDidNotOpen(false);
     await markPrinted(job.id);
     setJustPrinted({ id: job.id, name: job.products?.name ?? "Design" });
   }
@@ -228,6 +252,44 @@ function PrintQueueDashboard({ token }: { token: string }) {
 
       {error && (
         <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3 mb-6">{error}</p>
+      )}
+
+      {printDidNotOpen && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 text-sm text-neutral-800 bg-amber-50 border border-amber-300 rounded-lg px-4 py-3 mb-6"
+        >
+          {isHomeScreenApp() ? (
+            <span>
+              The print window can&apos;t open from the home-screen app. Open this page in Safari,
+              sign in, and tap PRINT there.
+            </span>
+          ) : (
+            <span>
+              The print window didn&apos;t open. Reload the page and tap PRINT again. If it still
+              doesn&apos;t open, tap DOWNLOAD and print the picture from Photos or Files.
+            </span>
+          )}
+          <div className="flex flex-shrink-0 gap-2">
+            {isHomeScreenApp() ? (
+              <a
+                href={typeof window !== "undefined" ? window.location.href : "/admin/print-queue"}
+                target="_blank"
+                rel="noopener"
+                className={`${vulfMono.className} rounded-lg border border-black/15 bg-white px-3 py-1.5 text-xs tracking-[0.12em] font-semibold text-neutral-700 hover:bg-neutral-50`}
+              >
+                OPEN IN SAFARI
+              </a>
+            ) : (
+              <button
+                onClick={() => window.location.reload()}
+                className={`${vulfMono.className} rounded-lg border border-black/15 bg-white px-3 py-1.5 text-xs tracking-[0.12em] font-semibold text-neutral-700 hover:bg-neutral-50`}
+              >
+                RELOAD
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {justPrinted && (
