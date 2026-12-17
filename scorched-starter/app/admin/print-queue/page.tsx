@@ -69,7 +69,7 @@ const PRINT_CSS = `
 // print sheet closes (true), or never if the browser does not report that.
 // The sheet stays in the page afterwards because some phones report "closed"
 // while their print preview is still reading it; the next print replaces it.
-async function printJob(job: JobWithProduct): Promise<boolean> {
+function printJob(job: JobWithProduct): Promise<boolean> {
   const name = job.products?.name ?? "Product";
   const w = job.products?.width_in ?? 4;
   const h = job.products?.height_in ?? 4;
@@ -87,13 +87,9 @@ async function printJob(job: JobWithProduct): Promise<boolean> {
   sheet.append(img, label);
   document.body.appendChild(sheet);
 
-  // The image is already on screen as the thumbnail, so this is quick. Capped
-  // so the print call still counts as part of the tap.
-  await Promise.race([
-    img.decode().catch(() => undefined),
-    new Promise((r) => setTimeout(r, 1500)),
-  ]);
-
+  // No waiting before print(): iPhone and iPad Safari ignore print() unless it
+  // runs in the same tap, and any await loses that. The image is already on
+  // screen as the thumbnail, so it is decoded in time for the print preview.
   return new Promise<boolean>((resolve) => {
     window.addEventListener("afterprint", () => resolve(true), { once: true });
     window.print();
