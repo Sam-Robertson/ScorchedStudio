@@ -15,6 +15,8 @@ export const C = {
   s1: "var(--rep-1)",
   s2: "var(--rep-2)",
   s3: "var(--rep-3)",
+  s4: "var(--rep-4)",
+  s5: "var(--rep-5)",
   good: "var(--rep-good)",
   bad: "var(--rep-bad)",
   surface: "var(--rep-surface)",
@@ -78,6 +80,14 @@ const PAGES = [
   { href: "/admin/reporting/accountant", label: "For the accountant" },
 ];
 
+// The Money section is four pages under one top tab, with its own row.
+const MONEY_PAGES = [
+  { href: "/admin/reporting/money", label: "Profit" },
+  { href: "/admin/reporting/money/revenue", label: "Revenue" },
+  { href: "/admin/reporting/money/costs", label: "Costs" },
+  { href: "/admin/reporting/money/cash", label: "Cash" },
+];
+
 /** Page frame: report tabs, title, one-line description, then the content. */
 export function ReportPage({ title, intro, children, tabs = true }: { title: string; intro?: React.ReactNode; children: React.ReactNode; tabs?: boolean }) {
   const pathname = usePathname();
@@ -96,6 +106,25 @@ export function ReportPage({ title, intro, children, tabs = true }: { title: str
                 href={p.href}
                 className={`whitespace-nowrap px-3 py-2 text-sm -mb-px border-b-2 transition-colors ${
                   active ? "border-[#884A20] text-neutral-900 font-semibold" : "border-transparent text-neutral-500 hover:text-neutral-800"
+                }`}
+              >
+                {p.label}
+              </Link>
+            );
+          })}
+        </nav>
+      )}
+      {showTabs && pathname?.startsWith("/admin/reporting/money") && (
+        <nav className="flex gap-2 overflow-x-auto -mx-1 px-1 pb-1 mb-6" aria-label="Money reports">
+          {MONEY_PAGES.map((p) => {
+            const active = p.href === "/admin/reporting/money" ? pathname === p.href : pathname?.startsWith(p.href);
+            return (
+              <Link
+                key={p.href}
+                href={p.href}
+                aria-current={active ? "page" : undefined}
+                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm transition-colors ${
+                  active ? "bg-neutral-900 text-white font-semibold" : "bg-neutral-100 text-neutral-600 hover:text-neutral-900"
                 }`}
               >
                 {p.label}
@@ -248,13 +277,13 @@ export function DataTable({ head, rows, foot, className = "" }: { head: React.Re
       <table className="w-full text-sm">
         <thead>
           <tr className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-500 text-right`}>
-            {head.map((h, i) => <th key={i} className={`font-normal px-3 py-2 ${i === 0 ? "text-left pl-0" : ""}`}>{h}</th>)}
+            {head.map((h, i) => <th key={i} className={`font-normal px-3 py-2 whitespace-nowrap ${i === 0 ? "text-left pl-0" : ""}`}>{h}</th>)}
           </tr>
         </thead>
         <tbody className="tabular-nums">
           {rows.map((r, i) => (
             <tr key={i} className="border-t border-black/5 text-right">
-              {r.map((c, j) => <td key={j} className={`px-3 py-2 ${j === 0 ? "text-left pl-0 text-neutral-900" : "text-neutral-700"}`}>{c}</td>)}
+              {r.map((c, j) => <td key={j} className={`px-3 py-2 ${j === 0 ? "text-left pl-0 text-neutral-900" : "text-neutral-700 whitespace-nowrap"}`}>{c}</td>)}
             </tr>
           ))}
         </tbody>
@@ -287,6 +316,44 @@ export function LegendRow({ items }: { items: { label: string; color: string; da
           {i.label}
         </span>
       ))}
+    </div>
+  );
+}
+
+/**
+ * How many whole months the Money pages cover. Shared across the four pages
+ * (sessionStorage) so moving from Profit to Costs keeps the same window.
+ * "Year to date" is the whole months of this year, so it is not offered in
+ * January, when there are none yet.
+ */
+export function useMonthRange(initial = 6) {
+  const [months, setMonthsState] = useState(initial);
+  useEffect(() => {
+    const saved = Number(sessionStorage.getItem("report-money-months"));
+    if (saved >= 1 && saved <= 24) setMonthsState(saved);
+  }, []);
+  const setMonths = (n: number) => {
+    setMonthsState(n);
+    sessionStorage.setItem("report-money-months", String(n));
+  };
+  const ytd = new Date().getMonth(); // whole months so far this year
+  const options = [
+    { value: 3, label: "3 months" },
+    { value: 6, label: "6 months" },
+    { value: 12, label: "12 months" },
+    ...(ytd >= 1 && ![3, 6, 12].includes(ytd) ? [{ value: ytd, label: "This year" }] : []),
+    { value: 24, label: "Since opening" },
+  ];
+  return { months, setMonths, options };
+}
+
+/** A small ratio tile row cell: label, value, and a line under it. */
+export function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
+  return (
+    <div>
+      <p className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-500`}>{label}</p>
+      <p className="text-lg font-bold tabular-nums mt-0.5 text-neutral-900">{value}</p>
+      {sub && <p className="text-xs text-neutral-500 leading-snug">{sub}</p>}
     </div>
   );
 }

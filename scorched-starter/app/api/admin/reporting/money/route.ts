@@ -1,16 +1,22 @@
 // app/api/admin/reporting/money/route.ts
-// The Money report (lib/reporting/money.ts). Admin only: P&L and cash.
+// The Money section (lib/reporting/money.ts). Admin only.
+//   ?part=profit|revenue|costs|cash  which page (default profit)
+//   ?months=1..24                    whole months ending last month
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/admin-session";
-import { buildMoneyReport } from "@/lib/reporting/money";
+import { buildMoneyReport, type MoneyPart } from "@/lib/reporting/money";
+
+const PARTS: MoneyPart[] = ["profit", "revenue", "costs", "cash"];
 
 export async function GET(req: NextRequest) {
   if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  const months = Math.min(24, Math.max(3, Number(new URL(req.url).searchParams.get("months")) || 6));
+  const params = new URL(req.url).searchParams;
+  const months = Math.min(24, Math.max(1, Number(params.get("months")) || 6));
+  const part = (PARTS as string[]).includes(params.get("part") ?? "") ? (params.get("part") as MoneyPart) : "profit";
   try {
-    return Response.json(await buildMoneyReport(req, months));
+    return Response.json(await buildMoneyReport(req, part, months));
   } catch (e) {
-    console.error("REPORT_MONEY_ERROR", e);
+    console.error("REPORT_MONEY_ERROR", part, e);
     return Response.json({ error: "Could not build the money report" }, { status: 500 });
   }
 }

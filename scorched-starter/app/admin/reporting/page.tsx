@@ -45,12 +45,12 @@ const TAB_HREF: Record<string, { href: string; label: string }> = {
   bookings: { href: "/admin/reporting/bookings", label: "Bookings" },
   marketing: { href: "/admin/reporting/marketing", label: "Marketing" },
   website: { href: "/admin/reporting/website", label: "Website" },
-  pl: { href: "/admin/reporting/money", label: "Money" },
-  monthly: { href: "/admin/reporting/money", label: "Money" },
-  costs: { href: "/admin/reporting/money", label: "Money" },
-  cash: { href: "/admin/reporting/money", label: "Money" },
-  sales: { href: "/admin/reporting/money", label: "Money" },
-  plan: { href: "/admin/reporting/money", label: "Money" },
+  pl: { href: "/admin/reporting/money", label: "Profit" },
+  monthly: { href: "/admin/reporting/money", label: "Profit" },
+  costs: { href: "/admin/reporting/money/costs", label: "Costs" },
+  cash: { href: "/admin/reporting/money/cash", label: "Cash" },
+  sales: { href: "/admin/reporting/money/revenue", label: "Revenue" },
+  plan: { href: "/admin/reporting/money", label: "Profit" },
   normalized: { href: "/admin/reporting/accountant", label: "For the accountant" },
 };
 const KIND_LABEL: Record<string, string> = { act: "Do this week", why: "What is behind it", check: "Worth checking", target: "Against target", good: "Working" };
@@ -101,7 +101,7 @@ export default function ThisWeekPage() {
               <Tile label="In-studio sales, last 7 days" value={money0(f.squareSales.last7.now)} sub={<Delta now={f.squareSales.last7.now} prev={cmpPrev(f.squareSales.last7)} label="vs the week before" />} />
               <Tile label="Bookings made, last 7 days" value={num(f.bookings.madeConfirmed.last7.now)} sub={<Delta now={f.bookings.madeConfirmed.last7.now} prev={cmpPrev(f.bookings.madeConfirmed.last7)} label="vs the week before" />} href="/admin/reporting/bookings" />
               <Tile label="Seats booked, next 7 days" value={num(sumOf(next7, "seats"))} sub={<>booked so far; those nights usually seat about {num(usualNext7)} by the end. {num(sumOf(past7, "seats"))} sat in the last 7 days</>} href="/admin/reporting/bookings" />
-              <Tile label="Cash on hand" value={money0(f.cash.onHand)} sub={f.cash.operatingCashFlow.lastFullMonth ? <>running the studio {f.cash.operatingCashFlow.lastFullMonth.amount >= 0 ? "added" : "used"} {money0(Math.abs(f.cash.operatingCashFlow.lastFullMonth.amount))} in {monthLabel(f.cash.operatingCashFlow.lastFullMonth.month, true)}</> : null} href="/admin/reporting/money" />
+              <Tile label="Cash on hand" value={money0(f.cash.onHand)} sub={f.cash.operatingCashFlow.lastFullMonth ? <>running the studio {f.cash.operatingCashFlow.lastFullMonth.amount >= 0 ? "added" : "used"} {money0(Math.abs(f.cash.operatingCashFlow.lastFullMonth.amount))} in {monthLabel(f.cash.operatingCashFlow.lastFullMonth.month, true)}</> : null} href="/admin/reporting/money/cash" />
             </Tiles>
 
             <MonthPace f={f} today={today!} />
@@ -152,7 +152,7 @@ export default function ThisWeekPage() {
                 </div>
               </Card>
             </Grid2>
-            <Fine>Every number links to its page: Bookings for seats and sources, Money for the ledger, cash and targets.</Fine>
+            <Fine>Every number links to its page: Bookings for seats and sources; Money (Profit, Revenue, Costs, Cash) for the ledger, targets and cash.</Fine>
           </>
         )}
       </ReportBody>

@@ -8,7 +8,10 @@ with a shared tab bar:
 | This week | `/admin/reporting` | `api/admin/reporting/week` (facts + slot fill) and `api/admin/insights` |
 | Bookings | `/admin/reporting/bookings` | `lib/reporting/bookings.ts` |
 | Marketing | `/admin/reporting/marketing` | `lib/marketing-report.ts` (also the social media manager's page) |
-| Money | `/admin/reporting/money` | `lib/reporting/money.ts` |
+| Money: Profit | `/admin/reporting/money` | `lib/reporting/money.ts` (`?part=profit`): P&L by month, margins, break-even, month so far against target |
+| Money: Revenue | `/admin/reporting/money/revenue` | `?part=revenue`: revenue by account, per online guest, Square counter sales and items |
+| Money: Costs | `/admin/reporting/money/costs` | `?part=costs`: every cost account with change vs before, shares of revenue, per guest |
+| Money: Cash | `/admin/reporting/money/cash` | `?part=cash`: month-end cash, cash flow by activity, runway, what is owed |
 | Members & courses | `/admin/reporting/members` | `lib/reporting/members.ts` |
 | Website | `/admin/reporting/website` | `lib/reporting/website.ts` (Google Analytics via `lib/ga-report.ts`) |
 | For the accountant | `/admin/reporting/accountant` | balance sheet, cash flow, every account by month, lender coverage, normalized EBITDA |
@@ -24,6 +27,12 @@ helpers (bookings loader, customer matching, dates) are `lib/reporting/common.ts
 
 - **Whole months.** Trends use full ledger months. The month in progress is
   shown on its own as "so far", never as the last point of a trend.
+- **Vs before.** On the Money pages, every comparison is with the same number of
+  whole months just before the range, and shows nothing when that reaches back
+  before the ledger starts (Aug 2025).
+- **Per guest.** Guests are confirmed online bookings by visit date. Online
+  booking opened in March 2026, so per-guest figures cover April 2026 on
+  (`BOOKINGS_FROM`) and are blank for earlier months.
 - **One meaning of returning.** A booking is from a returning customer when the
   same email or phone had a confirmed booking made on an earlier day
   (`returningFlags`), the same rule the daily insights' facts use.
