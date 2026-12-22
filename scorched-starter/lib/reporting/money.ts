@@ -7,9 +7,11 @@
 //   costs    Where does it go, account by account, and what is growing?
 //   cash     How much is in the bank, where did it go, what is owed?
 //
-// Whole ledger months only: the month in progress is reported on its own
-// ("so far"), never mixed into a trend. Every "vs before" compares against
-// the same number of months immediately before the window, and is null when
+// Totals, tiles and every "vs before" use whole ledger months only, so a
+// half-finished month never drags a trend down. The month in progress comes
+// back as `current` (same shape as a month row) for the charts and tables to
+// show as a lighter "so far" bar; it is never added into a total. Every
+// "vs before" compares against the same number of months immediately before the window, and is null when
 // that earlier window reaches back before the ledger starts.
 //
 // Cost of goods is booked when supplies are bought, not when they are used,
@@ -72,6 +74,7 @@ type Totals = { revenue: number; cogs: number; grossProfit: number; labor: numbe
 export type ProfitReport = {
   asOf: string;
   months: ProfitMonth[];
+  current: ProfitMonth; // the month in progress, so far
   totals: Totals;
   prevTotals: Totals | null;
   breakEven: {
@@ -94,18 +97,21 @@ export type ProfitReport = {
   };
 };
 
+export type RevenueMonth = {
+  month: string;
+  revenue: number;
+  byAccount: Record<string, number>;
+  square: number; // Square in-studio net sales
+  seats: number; // confirmed online-booked guests whose visit fell in the month
+  bookings: number; // confirmed bookings made in the month
+  perSeat: number | null; // ledger revenue / booked guests
+  revenueLastYear: number | null;
+};
+
 export type RevenueReport = {
   asOf: string;
-  months: {
-    month: string;
-    revenue: number;
-    byAccount: Record<string, number>;
-    square: number; // Square in-studio net sales
-    seats: number; // confirmed online-booked guests whose visit fell in the month
-    bookings: number; // confirmed bookings made in the month
-    perSeat: number | null; // ledger revenue / booked guests
-    revenueLastYear: number | null;
-  }[];
+  months: RevenueMonth[];
+  current: RevenueMonth; // the month in progress, so far
   accounts: { code: string; name: string; total: number; prevTotal: number | null }[];
   totals: { revenue: number; seats: number; bookings: number; square: number };
   prevTotals: { revenue: number; seats: number; bookings: number; square: number } | null;
@@ -126,26 +132,29 @@ export type RevenueReport = {
   };
 };
 
+export type CostsMonth = {
+  month: string;
+  revenue: number;
+  cogs: number;
+  labor: number;
+  rent: number;
+  marketing: number;
+  processing: number;
+  other: number;
+  total: number;
+  laborPct: number | null;
+  cogsPct3: number | null;
+  marketingPct: number | null;
+  seats: number;
+  laborPerSeat: number | null;
+  bookings: number;
+  marketingPerBooking: number | null;
+};
+
 export type CostsReport = {
   asOf: string;
-  months: {
-    month: string;
-    revenue: number;
-    cogs: number;
-    labor: number;
-    rent: number;
-    marketing: number;
-    processing: number;
-    other: number;
-    total: number;
-    laborPct: number | null;
-    cogsPct3: number | null;
-    marketingPct: number | null;
-    seats: number;
-    laborPerSeat: number | null;
-    bookings: number;
-    marketingPerBooking: number | null;
-  }[];
+  months: CostsMonth[];
+  current: CostsMonth; // the month in progress, so far
   accounts: { code: string; name: string; group: string; total: number; avgPerMonth: number; pctOfRevenue: number | null; lastMonth: number; prevTotal: number | null }[];
   totals: { costs: number; revenue: number; labor: number; cogs: number; rent: number; marketing: number; seats: number; bookings: number };
   prevTotals: { costs: number; revenue: number; labor: number; cogs: number; rent: number; marketing: number; seats: number; bookings: number } | null;
@@ -154,12 +163,15 @@ export type CostsReport = {
   belowEbitda: { depreciation: number; interest: number };
 };
 
+type CashMonth = { month: string; endBalance: number; operating: number; investing: number; financing: number; net: number };
+
 export type CashReport = {
   asOf: string;
   onHand: number;
   accounts: { name: string; balance: number }[];
   owed: { name: string; balance: number }[];
-  months: { month: string; endBalance: number; operating: number; investing: number; financing: number; net: number }[];
+  months: CashMonth[];
+  current: CashMonth; // the month in progress, so far; endBalance is today's cash
   avg3: number | null; // operating cash flow, last 3 full months
   lastMonth: { month: string; operating: number; net: number } | null;
 };
@@ -265,7 +277,7 @@ export async function buildProfitReport(req: NextRequest, monthCount: number): P
     return round2(led.byMonth.has(ly) ? led.revenue(ly) : seasonal.get(ly) ?? 0);
   };
 
-  const months: ProfitMonth[] = w.months.map((month) => {
+  const row = (month: string): ProfitMonth => {
     const m = led.byMonth.get(month);
     const t = monthTotals(led, [month]);
     const roll = monthsEnding(month, 3).filter((k) => k >= FIRST_MONTH);
@@ -290,7 +302,8 @@ export async function buildProfitReport(req: NextRequest, monthCount: number): P
       revenueLastYear: revenueLY(month),
       target: targetFor(month),
     };
-  });
+  };
+  const months = w.months.map(row);
 
   // Break-even: operating costs are treated as fixed for the month, COGS and
   // card fees as moving with sales. Last 3 full months, so one odd month
@@ -307,6 +320,7 @@ export async function buildProfitReport(req: NextRequest, monthCount: number): P
   return {
     asOf: today,
     months,
+    current: row(current),
     totals: monthTotals(led, w.months),
     prevTotals: w.prev ? monthTotals(led, w.prev) : null,
     breakEven: {
@@ -340,13 +354,15 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
   const from = [monthsEnding(w.months[0] ?? first, 13)[0], first].sort()[0];
   const salesFrom = `${w.months[0]}-01`;
   const salesTo = addDays(`${today.slice(0, 7)}-01`, -1);
+  const current = today.slice(0, 7);
 
   const [led, counts, sales, prevSales, allSquare] = await Promise.all([
     loadLedger(req, from, today),
     bookingCounts(),
     callRoute<Sales>(req, salesGET, `/api/admin/accounting/reports/sales?start=${salesFrom}&end=${salesTo}`),
     w.prev ? callRoute<Sales>(req, salesGET, `/api/admin/accounting/reports/sales?start=${w.prev[0]}-01&end=${addDays(salesFrom, -1)}`) : Promise.resolve(null),
-    callRoute<Sales>(req, salesGET, `/api/admin/accounting/reports/sales?start=${(w.prev ?? w.months)[0]}-01&end=${salesTo}`),
+    // Through today, so the month in progress has its Square sales too.
+    callRoute<Sales>(req, salesGET, `/api/admin/accounting/reports/sales?start=${(w.prev ?? w.months)[0]}-01&end=${today}`),
   ]);
 
   const squareByMonth = new Map<string, number>();
@@ -355,7 +371,7 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
   const accountNames = new Map(revenueLines.map((l) => [l.code, l.name]));
   const accountSum = (code: string, months: string[]) => revenueLines.filter((l) => l.code === code && months.includes(l.month)).reduce((s, l) => s + l.amount, 0);
 
-  const months = w.months.map((month) => {
+  const row = (month: string): RevenueMonth => {
     const revenue = round2(led.revenue(month));
     const byAccount: Record<string, number> = {};
     for (const code of accountNames.keys()) byAccount[code] = round2(accountSum(code, [month]));
@@ -371,7 +387,8 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
       perSeat: counts.counted(month) && seats > 0 ? round2(revenue / seats) : null,
       revenueLastYear: ly >= FIRST_MONTH && led.byMonth.has(ly) ? round2(led.revenue(ly)) : null,
     };
-  });
+  };
+  const months = w.months.map(row);
   const totalsOf = (ms: string[]) => ({
     revenue: round2(ms.reduce((s, m) => s + led.revenue(m), 0)),
     seats: ms.reduce((s, m) => s + counts.seats(m), 0),
@@ -403,6 +420,7 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
   return {
     asOf: today,
     months,
+    current: row(current),
     accounts: [...accountNames].map(([code, name]) => ({
       code,
       name,
@@ -457,7 +475,7 @@ export async function buildCostsReport(req: NextRequest, monthCount: number): Pr
   const sumWhere = (months: string[], pick: (code: string, type: string) => boolean) =>
     costLines.filter((l) => months.includes(l.month) && pick(l.code, l.type)).reduce((s, l) => s + l.amount, 0);
 
-  const months = w.months.map((month) => {
+  const row = (month: string): CostsMonth => {
     const revenue = led.revenue(month);
     const g = (name: string) => round2(sumWhere([month], (c, t) => groupOf(c, t) === name));
     const cogs = g("Supplies used (COGS)"), labor = g("Labor"), rent = g("Rent"), marketing = g("Marketing"), processing = g("Card fees"), other = g("Everything else");
@@ -478,7 +496,8 @@ export async function buildCostsReport(req: NextRequest, monthCount: number): Pr
       bookings,
       marketingPerBooking: counts.counted(month) && bookings > 0 ? round2(marketing / bookings) : null,
     };
-  });
+  };
+  const months = w.months.map(row);
 
   const revenueIn = (ms: string[]) => ms.reduce((s, m) => s + led.revenue(m), 0);
   const windowRevenue = revenueIn(w.months);
@@ -514,6 +533,7 @@ export async function buildCostsReport(req: NextRequest, monthCount: number): Pr
   return {
     asOf: today,
     months,
+    current: row(today.slice(0, 7)),
     accounts,
     totals: totalsOf(w.months),
     prevTotals: w.prev ? totalsOf(w.prev) : null,
@@ -562,6 +582,7 @@ export async function buildCashReport(req: NextRequest, monthCount: number): Pro
   });
   const last3 = monthsEnding(lastFull, 3).map((k) => flow.get(k)?.operating).filter((x): x is number => x != null);
   const lf = flow.get(lastFull);
+  const cf = flow.get(today.slice(0, 7)) ?? { operating: 0, investing: 0, financing: 0 };
 
   const bal = balance.rows;
   return {
@@ -570,6 +591,14 @@ export async function buildCashReport(req: NextRequest, monthCount: number): Pro
     accounts: bal.filter((r) => r.type === "asset" && CASH_CODES.includes(String(r.code))).map((r) => ({ name: r.name, balance: round2(Number(r.balance)) })),
     owed: bal.filter((r) => r.type === "liability" && Math.abs(Number(r.balance)) >= 1).map((r) => ({ name: r.name, balance: round2(Number(r.balance)) })).sort((a, b) => b.balance - a.balance),
     months,
+    current: {
+      month: today.slice(0, 7),
+      endBalance: cashOf(balance),
+      operating: round2(cf.operating),
+      investing: round2(cf.investing),
+      financing: round2(cf.financing),
+      net: round2(cf.operating + cf.investing + cf.financing),
+    },
     avg3: last3.length ? round2(last3.reduce((a, b) => a + b, 0) / last3.length) : null,
     lastMonth: lf ? { month: lastFull, operating: round2(lf.operating), net: round2(lf.operating + lf.investing + lf.financing) } : null,
   };

@@ -8,7 +8,7 @@ import { useMemo } from "react";
 import { Bar, CartesianGrid, ComposedChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   C, Card, ChipGroup, DataTable, Delta, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, Stat, Tile, Tiles,
-  axisTick, money0, money2, moneyK, monthLabel, pct, tooltipStyle, useMonthRange, useReport,
+  axisTick, money0, money2, moneyK, monthLabel, pct, soFarCells, soFarLegend, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
 import type { CostsReport } from "@/lib/reporting/money";
 
@@ -25,8 +25,12 @@ export default function CostsPage() {
   const { months, setMonths, options } = useMonthRange();
   const { data, error, loading } = useReport<CostsReport>(`/api/admin/reporting/money?part=costs&months=${months}`);
 
-  const stacked = useMemo(() => (data?.months ?? []).map((m) => ({
-    label: monthLabel(m.month),
+  // Whole months, then the month in progress as a lighter last bar. The
+  // share-of-revenue lines stay whole months: a part month's costs and
+  // revenue post on different days, so its ratios swing.
+  const stacked = useMemo(() => (data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
+    label: monthLabel(m.month) + (partial ? "*" : ""),
+    partial,
     Revenue: m.revenue,
     ...Object.fromEntries(GROUPS.map((g) => [g.label, Math.max(0, m[g.key])])),
   })), [data]);
@@ -50,7 +54,7 @@ export default function CostsPage() {
   const processing = (data?.months ?? []).reduce((s, m) => s + m.processing, 0);
 
   return (
-    <ReportPage title="Costs" intro="Every cost in the ledger before loan interest and depreciation, by whole month. Supplies (COGS) are booked when bought, not when used, so their share is averaged over 3 months. 'Before' is the same number of months just before this range.">
+    <ReportPage title="Costs" intro="Every cost in the ledger before loan interest and depreciation. Totals are whole months; the lighter last bar is this month so far. Supplies (COGS) are booked when bought, not when used, so their share is averaged over 3 months. 'Before' is the same number of months just before this range.">
       <Filters>
         <ChipGroup options={options} value={months} onChange={setMonths} />
       </Filters>
@@ -82,12 +86,12 @@ export default function CostsPage() {
                     <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={moneyK} />
                     <Tooltip {...tooltipStyle} formatter={(v) => money0(Number(v))} />
                     {GROUPS.map((g, i) => (
-                      <Bar key={g.key} dataKey={g.label} stackId="c" fill={g.color} stroke={C.surface} strokeWidth={1} maxBarSize={32} radius={i === GROUPS.length - 1 ? [4, 4, 0, 0] : undefined} />
+                      <Bar key={g.key} dataKey={g.label} stackId="c" fill={g.color} stroke={C.surface} strokeWidth={1} maxBarSize={32} radius={i === GROUPS.length - 1 ? [4, 4, 0, 0] : undefined}>{soFarCells(stacked)}</Bar>
                     ))}
                     <Line dataKey="Revenue" stroke={C.ink} strokeDasharray="4 3" strokeWidth={2} dot={{ r: 3 }} />
                   </ComposedChart>
                 </ResponsiveContainer>
-                <LegendRow items={[...GROUPS.map((g) => ({ label: g.label, color: g.color })), { label: "Revenue", color: C.ink, dashed: true }]} />
+                <LegendRow items={[...GROUPS.map((g) => ({ label: g.label, color: g.color })), { label: "Revenue", color: C.ink, dashed: true }, soFarLegend(data.current.month)]} />
               </Card>
               <Card title="Share of revenue by month" note="Labor and marketing are each month alone; supplies are a 3-month average.">
                 <ResponsiveContainer width="100%" height={260}>

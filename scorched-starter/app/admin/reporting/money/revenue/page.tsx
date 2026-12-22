@@ -9,7 +9,7 @@ import { useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   C, Card, ChipGroup, DataTable, Delta, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, SectionTitle, Tile, Tiles,
-  axisTick, dayLabel, money0, money2, moneyK, monthLabel, num, pct, tooltipStyle, useMonthRange, useReport,
+  axisTick, dayLabel, money0, money2, moneyK, monthLabel, num, pct, soFarCells, soFarLegend, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
 import type { RevenueReport } from "@/lib/reporting/money";
 
@@ -21,8 +21,10 @@ export default function RevenuePage() {
   const { data, error, loading } = useReport<RevenueReport>(`/api/admin/reporting/money?part=revenue&months=${months}`);
 
   const accounts = useMemo(() => data?.accounts ?? [], [data]);
-  const byMonth = useMemo(() => (data?.months ?? []).map((m) => ({
-    label: monthLabel(m.month),
+  // Whole months, then the month in progress as a lighter last bar.
+  const byMonth = useMemo(() => (data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
+    label: monthLabel(m.month) + (partial ? "*" : ""),
+    partial,
     ...Object.fromEntries(accounts.map((a) => [a.name, m.byAccount[a.code] ?? 0])),
     "A year before": m.revenueLastYear ?? undefined,
   })), [data, accounts]);
@@ -36,14 +38,19 @@ export default function RevenuePage() {
     const bookings = guestMonths.reduce((s, m) => s + m.bookings, 0);
     return { rev, seats, bookings, perSeat: seats ? rev / seats : null, partyAvg: bookings ? seats / bookings : null };
   }, [guestMonths]);
-  const perGuestChart = guestMonths.map((m) => ({ label: monthLabel(m.month), Guests: m.seats, "Revenue per guest": m.perSeat }));
+  // The month so far shows its guests, but no per-guest line: its ledger
+  // revenue is still waiting on payouts, so the ratio would read low.
+  const perGuestChart = [
+    ...guestMonths.map((m) => ({ label: monthLabel(m.month), partial: false, Guests: m.seats, "Revenue per guest": m.perSeat as number | null })),
+    ...(data && guestMonths.length ? [{ label: monthLabel(data.current.month) + "*", partial: true, Guests: data.current.seats, "Revenue per guest": null }] : []),
+  ];
 
   const n = data?.months.length ?? 0;
   const t = data?.totals, p = data?.prevTotals ?? null;
   const sq = data?.square;
 
   return (
-    <ReportPage title="Revenue" intro="Where the money comes from. Revenue is the accounting ledger, by whole month. Guests are confirmed online bookings by visit date, so per-guest figures start when online booking opened (April 2026). In-studio sales are Square, same day.">
+    <ReportPage title="Revenue" intro="Where the money comes from. Revenue is the accounting ledger; totals are whole months, and the lighter last bar is this month so far. Guests are confirmed online bookings by visit date, so per-guest figures start when online booking opened (April 2026). In-studio sales are Square, same day.">
       <Filters>
         <ChipGroup options={options} value={months} onChange={setMonths} />
       </Filters>
@@ -58,7 +65,7 @@ export default function RevenuePage() {
             </Tiles>
 
             <Grid2>
-              <Card title="Revenue by month" note={hasLastYear ? "Bars are this range by ledger account; the dashed line is the same month a year earlier." : "Bars by ledger account. A same-month-last-year line appears once there is a year of history to compare."}>
+              <Card title="Revenue by month" note={hasLastYear ? "Bars are by ledger account; the dashed line is the same month a year earlier." : "Bars by ledger account. A same-month-last-year line appears once there is a year of history to compare."}>
                 <ResponsiveContainer width="100%" height={240}>
                   <ComposedChart data={byMonth} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <CartesianGrid stroke={C.grid} vertical={false} />
@@ -66,12 +73,12 @@ export default function RevenuePage() {
                     <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={moneyK} />
                     <Tooltip {...tooltipStyle} formatter={(v) => money0(Number(v))} />
                     {accounts.map((a, i) => (
-                      <Bar key={a.code} dataKey={a.name} stackId="r" fill={ACCOUNT_COLOR[i % ACCOUNT_COLOR.length]} stroke={C.surface} strokeWidth={1} maxBarSize={32} radius={i === accounts.length - 1 ? [4, 4, 0, 0] : undefined} />
+                      <Bar key={a.code} dataKey={a.name} stackId="r" fill={ACCOUNT_COLOR[i % ACCOUNT_COLOR.length]} stroke={C.surface} strokeWidth={1} maxBarSize={32} radius={i === accounts.length - 1 ? [4, 4, 0, 0] : undefined}>{soFarCells(byMonth)}</Bar>
                     ))}
                     {hasLastYear && <Line dataKey="A year before" stroke={C.ink} strokeDasharray="4 3" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} />}
                   </ComposedChart>
                 </ResponsiveContainer>
-                <LegendRow items={[...accounts.map((a, i) => ({ label: a.name, color: ACCOUNT_COLOR[i % ACCOUNT_COLOR.length] })), ...(hasLastYear ? [{ label: "A year before", color: C.ink, dashed: true }] : [])]} />
+                <LegendRow items={[...accounts.map((a, i) => ({ label: a.name, color: ACCOUNT_COLOR[i % ACCOUNT_COLOR.length] })), ...(hasLastYear ? [{ label: "A year before", color: C.ink, dashed: true }] : []), soFarLegend(data.current.month)]} />
               </Card>
               <Card title="Guests and revenue per guest" note="Bars are guests whose visit fell in the month (online bookings only); the line is that month's ledger revenue divided by them. Walk-ins paid at the counter raise revenue without adding guests here, so read the line for its direction more than its level.">
                 {perGuestChart.length === 0 ? (
@@ -85,11 +92,11 @@ export default function RevenuePage() {
                         <YAxis yAxisId="g" tick={axisTick} axisLine={false} tickLine={false} width={36} allowDecimals={false} />
                         <YAxis yAxisId="r" orientation="right" tick={axisTick} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => `$${v}`} />
                         <Tooltip {...tooltipStyle} formatter={(v, name) => (name === "Guests" ? [num(Number(v)), name] : [money2(Number(v)), name])} />
-                        <Bar yAxisId="g" dataKey="Guests" fill={C.s1} radius={[4, 4, 0, 0]} maxBarSize={28} />
+                        <Bar yAxisId="g" dataKey="Guests" fill={C.s1} radius={[4, 4, 0, 0]} maxBarSize={28}>{soFarCells(perGuestChart)}</Bar>
                         <Line yAxisId="r" dataKey="Revenue per guest" stroke={C.s2} strokeWidth={2} dot={{ r: 3 }} />
                       </ComposedChart>
                     </ResponsiveContainer>
-                    <LegendRow items={[{ label: "Guests (left)", color: C.s1 }, { label: "Revenue per guest (right)", color: C.s2 }]} />
+                    <LegendRow items={[{ label: "Guests (left)", color: C.s1 }, { label: "Revenue per guest (right)", color: C.s2 }, soFarLegend(data.current.month)]} />
                   </>
                 )}
               </Card>

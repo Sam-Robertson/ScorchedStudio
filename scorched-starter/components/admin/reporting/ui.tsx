@@ -5,6 +5,7 @@
 // them; chart colours come from the --rep-* variables in that file.
 
 import { useEffect, useState } from "react";
+import { Cell } from "recharts";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { vulfMono } from "@/app/fonts";
@@ -346,6 +347,18 @@ export function useMonthRange(initial = 6) {
   ];
   return { months, setMonths, options };
 }
+
+/**
+ * The month in progress sits at the end of the monthly charts as a lighter
+ * bar, marked with a * on the axis. Recharts only reads <Cell> elements that
+ * are direct children of a <Bar>, so this returns the array to spread in.
+ */
+export const SO_FAR_OPACITY = 0.4;
+export function soFarCells(rows: { partial?: boolean }[]) {
+  return rows.map((r, i) => <Cell key={i} fillOpacity={r.partial ? SO_FAR_OPACITY : 1} />);
+}
+/** Legend swatch for the lighter so-far bar. */
+export const soFarLegend = (month: string, color: string = C.s1) => ({ label: `* ${monthLabel(month, true).split(" ")[0]} so far`, color: `color-mix(in srgb, ${color} 40%, transparent)` });
 
 /** A small ratio tile row cell: label, value, and a line under it. */
 export function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {

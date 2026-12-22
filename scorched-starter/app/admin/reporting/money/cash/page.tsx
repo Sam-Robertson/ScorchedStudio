@@ -9,7 +9,7 @@ import { useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   C, Card, ChipGroup, DataTable, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, Tile, Tiles,
-  axisTick, money0, moneyK, monthLabel, tooltipStyle, useMonthRange, useReport,
+  axisTick, money0, moneyK, monthLabel, soFarCells, soFarLegend, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
 import type { CashReport } from "@/lib/reporting/money";
 
@@ -23,8 +23,10 @@ export default function CashPage() {
     ...data.months.map((m) => ({ label: monthLabel(m.month), cash: m.endBalance })),
     { label: "Today", cash: data.onHand },
   ] : [], [data]);
-  const flows = useMemo(() => (data?.months ?? []).map((m) => ({
-    label: monthLabel(m.month),
+  // Whole months, then the month in progress as a lighter last bar.
+  const flows = useMemo(() => (data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
+    label: monthLabel(m.month) + (partial ? "*" : ""),
+    partial,
     "Running the studio": m.operating,
     "Equipment and investments": m.investing,
     "Loans and owner money": m.financing,
@@ -73,20 +75,20 @@ export default function CashPage() {
                     <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={moneyK} />
                     <Tooltip {...tooltipStyle} formatter={(v) => money0(Number(v))} />
                     <ReferenceLine y={0} stroke={C.muted} />
-                    <Bar dataKey="Running the studio" stackId="f" fill={C.s1} maxBarSize={28} />
-                    <Bar dataKey="Equipment and investments" stackId="f" fill={C.s3} maxBarSize={28} />
-                    <Bar dataKey="Loans and owner money" stackId="f" fill={C.s2} maxBarSize={28} />
+                    <Bar dataKey="Running the studio" stackId="f" fill={C.s1} maxBarSize={28}>{soFarCells(flows)}</Bar>
+                    <Bar dataKey="Equipment and investments" stackId="f" fill={C.s3} maxBarSize={28}>{soFarCells(flows)}</Bar>
+                    <Bar dataKey="Loans and owner money" stackId="f" fill={C.s2} maxBarSize={28}>{soFarCells(flows)}</Bar>
                   </BarChart>
                 </ResponsiveContainer>
-                <LegendRow items={[{ label: "Running the studio", color: C.s1 }, { label: "Equipment and investments", color: C.s3 }, { label: "Loans and owner money", color: C.s2 }]} />
+                <LegendRow items={[{ label: "Running the studio", color: C.s1 }, { label: "Equipment and investments", color: C.s3 }, { label: "Loans and owner money", color: C.s2 }, soFarLegend(data.current.month)]} />
               </Card>
             </Grid2>
 
             <Card className="mb-6" title="Cash flow by month">
               <DataTable
                 head={["Month", "Running the studio", "Equipment", "Loans and owner", "Net change", "Cash at month end"]}
-                rows={[...data.months].reverse().map((m) => [
-                  monthLabel(m.month, true),
+                rows={[{ ...data.current, partial: true }, ...[...data.months].reverse().map((m) => ({ ...m, partial: false }))].map((m) => [
+                  m.partial ? <span key="l" className="text-neutral-500">{monthLabel(m.month, true)} so far</span> : monthLabel(m.month, true),
                   <span key="o" className={negCls(m.operating)}>{money0(m.operating)}</span>,
                   money0(m.investing),
                   money0(m.financing),
@@ -105,7 +107,7 @@ export default function CashPage() {
                 <DataTable head={["Owed to", "Balance"]} rows={data.owed.map((a) => [owedLabel(a.name), money0(a.balance)])} foot={["Total owed", money0(owedTotal)]} />
               </Card>
             </Grid2>
-            <Fine>Newest month first. The balance sheet as of any date, and the lender&apos;s debt coverage, are on For the accountant.</Fine>
+            <Fine>Newest month first; the month so far is not in the total, and its closing cash is today&apos;s. The balance sheet as of any date, and the lender&apos;s debt coverage, are on For the accountant.</Fine>
           </>
         )}
       </ReportBody>
