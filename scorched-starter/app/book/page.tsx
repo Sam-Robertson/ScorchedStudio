@@ -467,6 +467,7 @@ const REFERRAL_OPTIONS = [
   "In-Person/Drive by",
   "Returning Customer",
   "Instagram",
+  "Facebook",
   "Google Search/Maps",
   "Other",
 ];

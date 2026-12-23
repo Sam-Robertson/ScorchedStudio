@@ -22,7 +22,7 @@ function adPlatformOf(memo: string | null): Platform | null {
 
 // Self-reported sources where the ads run. Counts organic followers too, so
 // cost per booking against these is a floor, not the true paid figure.
-const SOCIAL_SOURCES = new Set(["Instagram", "TikTok"]);
+const SOCIAL_SOURCES = new Set(["Instagram", "Facebook", "TikTok"]);
 
 export type MarketingMonth = {
   month: string; // YYYY-MM, Denver
@@ -30,7 +30,7 @@ export type MarketingMonth = {
   spend: { meta: number; tiktok: number; total: number }; // dollars
   bookings: number;
   guests: number;
-  social: { bookings: number; guests: number; instagram: number; tiktok: number };
+  social: { bookings: number; guests: number; instagram: number; facebook: number; tiktok: number };
   paidClicks: number; // bookings that arrived through a tagged ad link
   paidGuests: number;
   linkInBio: number; // bookings that arrived through the Instagram bio link
@@ -134,7 +134,7 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
     spend: { meta: 0, tiktok: 0, total: 0 },
     bookings: 0,
     guests: 0,
-    social: { bookings: 0, guests: 0, instagram: 0, tiktok: 0 },
+    social: { bookings: 0, guests: 0, instagram: 0, facebook: 0, tiktok: 0 },
     paidClicks: 0,
     paidGuests: 0,
     linkInBio: 0,
@@ -197,7 +197,9 @@ export async function buildMarketingReport(monthCount: number, location: "orem" 
     if (SOCIAL_SOURCES.has(src)) {
       row.social.bookings += 1;
       row.social.guests += guests;
-      if (src === "Instagram") row.social.instagram += 1; else row.social.tiktok += 1;
+      if (src === "Instagram") row.social.instagram += 1;
+      else if (src === "Facebook") row.social.facebook += 1;
+      else row.social.tiktok += 1;
     }
     if (isPaidAttribution(b)) { row.paidClicks += 1; row.paidGuests += guests; }
     if (isLinkInBio(b)) row.linkInBio += 1;

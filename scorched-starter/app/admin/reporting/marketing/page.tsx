@@ -14,6 +14,7 @@ import { ReportPage, tooltipStyle } from "@/components/admin/reporting/ui";
 // Categorical slots 1 and 2 of the validated chart palette.
 const BLUE = "#257de0";
 const ORANGE = "#f47230";
+const TEAL = "#1a9e8f";
 const MUTED = "var(--admin-muted, #9ca3af)";
 const GRID = "var(--admin-grid, #f0f0f0)";
 
@@ -30,7 +31,7 @@ const LOCATIONS = [
 // before that).
 const BASES = [
   { key: "all", chip: "All bookings", tile: "All bookings", column: "All bookings" },
-  { key: "said", chip: "Said Instagram or TikTok", tile: "Bookings that said Instagram or TikTok", column: "Said Instagram or TikTok" },
+  { key: "said", chip: "Said social media", tile: "Bookings that said Instagram, Facebook or TikTok", column: "Said social media" },
   { key: "links", chip: "Tapped a social link", tile: "Bookings through a social link", column: "Social links" },
   { key: "ads", chip: "Tapped an ad", tile: "Bookings through an ad link", column: "Ad links" },
 ] as const;
@@ -77,11 +78,11 @@ export default function MarketingReportPage() {
 
   const totals = useMemo(() => {
     if (!report) return null;
-    const t = { meta: 0, tiktok: 0, spend: 0, bookings: 0, social: 0, socialGuests: 0, instagram: 0, tiktokBookings: 0, paidClicks: 0, linkInBio: 0 };
+    const t = { meta: 0, tiktok: 0, spend: 0, bookings: 0, social: 0, socialGuests: 0, instagram: 0, facebook: 0, tiktokBookings: 0, paidClicks: 0, linkInBio: 0 };
     for (const m of report.months) {
       t.meta += m.spend.meta; t.tiktok += m.spend.tiktok; t.spend += m.spend.total;
       t.bookings += m.bookings; t.social += m.social.bookings; t.socialGuests += m.social.guests;
-      t.instagram += m.social.instagram; t.tiktokBookings += m.social.tiktok;
+      t.instagram += m.social.instagram; t.facebook += m.social.facebook; t.tiktokBookings += m.social.tiktok;
       t.paidClicks += m.paidClicks; t.linkInBio += m.linkInBio;
     }
     return t;
@@ -105,7 +106,7 @@ export default function MarketingReportPage() {
   const chartData = useMemo(() => (report?.months ?? []).map((m) => ({
     label: monthLabel(m.month) + (m.partial ? "*" : ""),
     Meta: m.spend.meta, TikTok: m.spend.tiktok,
-    Instagram: m.social.instagram, "TikTok bookings": m.social.tiktok,
+    Instagram: m.social.instagram, Facebook: m.social.facebook, "TikTok bookings": m.social.tiktok,
     Bookings: counted(m, basis)?.bookings ?? 0,
   })), [report, basis]);
 
@@ -153,7 +154,7 @@ export default function MarketingReportPage() {
               value={picked.monthsCounted > 0 ? num(picked.bookings) : "--"}
               sub={
                 basis === "all" ? "every confirmed online booking, however the customer found us"
-                : basis === "said" ? `picked Instagram (${num(totals.instagram)}) or TikTok (${num(totals.tiktokBookings)}) on the booking form, of ${num(totals.bookings)} total`
+                : basis === "said" ? `picked Instagram (${num(totals.instagram)}), Facebook (${num(totals.facebook)}) or TikTok (${num(totals.tiktokBookings)}) on the booking form, of ${num(totals.bookings)} total`
                 : picked.monthsCounted === 0 ? `bookings only started saving their link on ${linksSince}`
                 : basis === "links" ? `tapped a link on Instagram, Facebook or TikTok before booking, ads and bio link together, since ${linksSince}`
                 : `tapped a tagged ad before booking, since ${linksSince}`
@@ -225,6 +226,7 @@ Meta already marks ad visits as paid, so this is a real count, not missing track
                   {basis === "said" ? (
                     <>
                       <Bar dataKey="Instagram" stackId="b" fill={BLUE} stroke="#fff" strokeWidth={1} maxBarSize={36} />
+                      <Bar dataKey="Facebook" stackId="b" fill={TEAL} stroke="#fff" strokeWidth={1} maxBarSize={36} />
                       <Bar dataKey="TikTok bookings" name="TikTok" stackId="b" fill={ORANGE} stroke="#fff" strokeWidth={1} radius={[4, 4, 0, 0]} maxBarSize={36} />
                     </>
                   ) : (
