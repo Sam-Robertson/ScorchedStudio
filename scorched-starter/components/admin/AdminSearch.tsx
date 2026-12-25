@@ -18,8 +18,10 @@ import type { SearchGroup } from "@/app/api/admin/search/route";
 export type SearchablePage = {
   href: string;
   label: string;
-  // Group name shown beside it, e.g. "Studio" for Courses.
+  // Group name shown beside it, e.g. "Customers" for Courses.
   section?: string;
+  // Extra words that should find it, such as a former name.
+  also?: string;
   icon: React.ElementType;
   external?: boolean;
 };
@@ -139,7 +141,7 @@ export default function AdminSearch({
     const term = q.trim().toLowerCase();
     const matches = term
       ? pages.filter(
-          (p) => p.label.toLowerCase().includes(term) || p.section?.toLowerCase().includes(term),
+          (p) => p.label.toLowerCase().includes(term) || p.section?.toLowerCase().includes(term) || p.also?.toLowerCase().includes(term),
         )
       : pages;
     // With nothing typed, the list doubles as a quick jump menu.

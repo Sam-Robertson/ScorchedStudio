@@ -1056,7 +1056,7 @@ function MarketingAdmin() {
 
   return (
     <div className="p-6">
-      <h1 className={`${vulfMono.className} text-lg tracking-[0.15em] uppercase mb-6`}>Marketing</h1>
+      <h1 className={`${vulfMono.className} text-lg tracking-[0.15em] uppercase mb-6`}>Emails &amp; texts</h1>
 
       <div className="flex gap-2 mb-6">
         {(["subscribers", "campaigns"] as Tab[]).map((t) => (

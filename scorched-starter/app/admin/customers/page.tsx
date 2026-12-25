@@ -128,7 +128,7 @@ export default function AdminCustomersPage() {
   return (
     <div className="p-6">
       <h1 className={`${vulfMono.className} text-lg tracking-[0.15em] uppercase mb-2`}>
-        Customer Accounts
+        Customer accounts
       </h1>
       <p className="text-sm text-neutral-500 mb-6 max-w-2xl">
         People who set a password and can sign in at{" "}

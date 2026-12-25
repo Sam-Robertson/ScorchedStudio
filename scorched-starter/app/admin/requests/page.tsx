@@ -147,7 +147,7 @@ function RequestsDashboard({ token }: { token: string }) {
       <div className="flex items-end justify-between mb-8">
         <div>
           <p className="eyebrow text-brand mb-2">Admin</p>
-          <h1 className="h2 font-bold">Requests</h1>
+          <h1 className="h2 font-bold">Repairs &amp; supplies</h1>
           <p className={`${vulfMono.className} text-xs text-neutral-400 mt-1`}>
             Low inventory, broken equipment, and anything else staff need to flag.
           </p>

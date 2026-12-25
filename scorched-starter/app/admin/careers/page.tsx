@@ -327,7 +327,7 @@ function CareersDashboard({ token }: { token: string }) {
     <section className="container-px py-12 sm:py-16 max-w-4xl mx-auto">
       <div className="flex items-end justify-between mb-8">
         <div>
-          <h1 className="h2 font-bold">Careers</h1>
+          <h1 className="h2 font-bold">Job openings</h1>
           <p className={`${vulfMono.className} text-xs text-neutral-400 mt-1`}>
             Manage job openings shown on the public /careers page.
           </p>

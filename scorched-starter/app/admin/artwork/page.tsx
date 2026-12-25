@@ -220,7 +220,7 @@ function ArtworkDashboard({ token }: { token: string }) {
     <section className="container-px py-12 sm:py-16 max-w-4xl mx-auto">
       <div className="flex items-end justify-between mb-2">
         <div>
-          <h1 className="h2 font-bold">Artwork</h1>
+          <h1 className="h2 font-bold">Artwork on loan</h1>
           <p className={`${vulfMono.className} text-xs text-neutral-400 mt-1`}>
             Pieces on loan from local artists: who lent them, how long we have them, and what they sell for.
           </p>

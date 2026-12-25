@@ -222,7 +222,7 @@ function PrintQueueDashboard({ token }: { token: string }) {
     <section className="container-px py-12 sm:py-16 max-w-4xl mx-auto">
       <div className="flex items-end justify-between mb-8">
         <div>
-          <h1 className="h2 font-bold">Print Queue</h1>
+          <h1 className="h2 font-bold">Print queue</h1>
         </div>
         <div className="flex items-center gap-3">
           {role === "admin" && (

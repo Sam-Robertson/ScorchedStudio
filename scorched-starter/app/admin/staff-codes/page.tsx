@@ -284,7 +284,7 @@ function LocationSetupCard({
     <div className="rounded-xl border border-black/10 bg-white p-4 space-y-3">
       <p className="font-semibold">{loc.name}</p>
       <p className="text-xs text-neutral-500">
-        Manager: {loc.manager_name ?? "none"}. Set the manager and their login on the Locations page.
+        Manager: {loc.manager_name ?? "none"}. Set the manager and their login under Settings, Hours &amp; locations, Staff logins.
       </p>
       <div>
         <label className="block text-xs font-medium text-neutral-600 mb-1">Employee bonus per sale</label>

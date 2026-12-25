@@ -1436,7 +1436,7 @@ function SocialDashboard({
         </a>
         <div className="flex-1 min-w-0">
           <p className="eyebrow text-brand">Admin</p>
-          <h1 className="h2 font-bold">Social Media</h1>
+          <h1 className="h2 font-bold">Social media</h1>
         </div>
 
         <button

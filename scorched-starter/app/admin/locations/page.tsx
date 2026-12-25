@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { vulfMono } from "@/app/fonts";
 import { getAdminToken } from "@/lib/adminAuth";
-import { Check, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import type { BusinessHoursRecord, BlockedDateRecord } from "@/lib/supabase";
 import { fixedHolidayOf, fixedHolidaysBetween } from "@/lib/booking-rules";
 import { todayInDenverYmd } from "@/lib/timezone";
@@ -31,6 +31,21 @@ function upcomingFixedHolidays(): Array<{ date: string; name: string }> {
   const nextYear = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
   return fixedHolidaysBetween(today, nextYear).slice(0, 4);
 }
+
+// One settings topic on screen at a time. Holidays apply to every studio, so
+// that tab hides the studio picker.
+const TABS = [
+  { id: "hours",    label: "Weekly hours" },
+  { id: "holidays", label: "Holidays & closures" },
+  { id: "booking",  label: "Booking" },
+  { id: "contact",  label: "Contact details" },
+  { id: "logins",   label: "Staff logins" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+const cardCls = "rounded-2xl border border-black/10 bg-white p-5 sm:p-6";
+const saveCls =
+  "rounded-lg bg-[#519A70] px-5 py-2.5 text-sm text-white font-semibold hover:opacity-90 disabled:opacity-40";
 
 const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -74,12 +89,16 @@ function LocationsDashboard({ token }: { token: string }) {
   const [locations, setLocations] = useState<LocationRow[]>([]);
   const [locationsLoading, setLocationsLoading] = useState(true);
   const [selected, setSelected] = useState<LocationKey>("orem");
+  const [tab, setTab] = useState<TabId>("hours");
 
   const [hours, setHours] = useState<BusinessHoursRecord[]>([]);
   const [hoursLoading, setHoursLoading] = useState(true);
   const [hoursSaving, setHoursSaving] = useState(false);
   const [hoursError, setHoursError] = useState<string | null>(null);
   const [hoursSaved, setHoursSaved] = useState(false);
+  const [hoursDirty, setHoursDirty] = useState(false);
+  // Which of the booking and contact forms was just saved.
+  const [savedForm, setSavedForm] = useState<"booking" | "contact" | null>(null);
 
   const [capacityDraft, setCapacityDraft] = useState({ capacity: "", max_party_size: "" });
   const [savingCapacity, setSavingCapacity] = useState(false);
@@ -111,6 +130,8 @@ function LocationsDashboard({ token }: { token: string }) {
 
   const loadHours = useCallback(() => {
     setHoursLoading(true);
+    setHoursError(null);
+    setHoursDirty(false);
     fetch(`/api/admin/hours?location=${selected}`, { headers: authHeaders })
       .then((r) => r.json())
       .then(({ hours: rows, error: err }) => {
@@ -152,11 +173,17 @@ function LocationsDashboard({ token }: { token: string }) {
       });
       setPasswordMessage(null);
       setNewPassword("");
+      setLocationError(null);
+      setSavedForm(null);
     }
-  }, [current]);
+    // Only when the studio changes: saving one form must not reset what is
+    // still being typed in another.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.key]);
 
   function updateDay(weekday: number, patch: Partial<BusinessHoursRecord>) {
     setHours((prev) => prev.map((h) => (h.weekday === weekday ? { ...h, ...patch } : h)));
+    setHoursDirty(true);
     setHoursSaved(false);
   }
 
@@ -174,6 +201,7 @@ function LocationsDashboard({ token }: { token: string }) {
       if (err) throw new Error(err);
       setHours(rows ?? []);
       setHoursSaved(true);
+      setHoursDirty(false);
     } catch (e) {
       setHoursError(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -198,6 +226,7 @@ function LocationsDashboard({ token }: { token: string }) {
     if (!current) return;
     setSavingCapacity(true);
     setLocationError(null);
+    setSavedForm(null);
     try {
       const res = await fetch(`/api/admin/locations/${current.key}`, {
         method: "PATCH",
@@ -210,6 +239,8 @@ function LocationsDashboard({ token }: { token: string }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed to update");
       setLocations((prev) => prev.map((l) => (l.key === current.key ? data : l)));
+      setCapacityDraft({ capacity: String(data.capacity), max_party_size: String(data.max_party_size) });
+      setSavedForm("booking");
     } catch (e) {
       setLocationError(e instanceof Error ? e.message : "Failed to update");
     } finally {
@@ -221,6 +252,7 @@ function LocationsDashboard({ token }: { token: string }) {
     if (!current) return;
     setSavingContact(true);
     setLocationError(null);
+    setSavedForm(null);
     try {
       const res = await fetch(`/api/admin/locations/${current.key}`, {
         method: "PATCH",
@@ -235,6 +267,7 @@ function LocationsDashboard({ token }: { token: string }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed to update");
       setLocations((prev) => prev.map((l) => (l.key === current.key ? data : l)));
+      setSavedForm("contact");
     } catch (e) {
       setLocationError(e instanceof Error ? e.message : "Failed to update");
     } finally {
@@ -310,193 +343,66 @@ function LocationsDashboard({ token }: { token: string }) {
     }
   }
 
+  // Past dates stay in the database but are only clutter here.
+  const upcomingDates = blockedDates.filter((b) => b.date >= todayInDenverYmd());
   const sortedHours = [...hours].sort((a, b) => a.weekday - b.weekday);
 
   return (
-    <section className="container-px py-12 sm:py-16 max-w-4xl mx-auto space-y-12">
-      <div>
-        <h1 className="h2 font-bold">Locations</h1>
-        <p className={`${vulfMono.className} text-xs text-neutral-400 mt-1`}>
-          Manage each location&apos;s staff password, manager, booking availability, capacity, and hours.
-        </p>
-      </div>
+    <section className="container-px py-10 sm:py-12 max-w-4xl mx-auto">
+      <h1 className="h2 font-bold">Hours &amp; locations</h1>
 
-      {/* ── Location tabs ────────────────────────────────────────────────── */}
-      <div className="flex gap-2">
-        {locationsLoading ? (
-          <p className={`${vulfMono.className} text-xs text-neutral-400`}>Loading…</p>
-        ) : (
-          locations.map((loc) => (
-            <button
-              key={loc.key}
-              onClick={() => setSelected(loc.key)}
-              className={`${vulfMono.className} rounded-xl px-4 py-2 text-xs tracking-[0.1em] font-semibold transition-colors ${
-                selected === loc.key
-                  ? "bg-[#884A20] text-white"
-                  : "border border-black/15 text-neutral-600 hover:bg-neutral-50"
-              }`}
-            >
-              {loc.name.toUpperCase()}
-              {!loc.is_bookable && <span className="ml-1.5 opacity-60">· not bookable</span>}
-            </button>
-          ))
-        )}
-      </div>
+      <nav className="mt-6 mb-8 flex gap-1 overflow-x-auto border-b border-black/10" aria-label="Location settings">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            aria-current={tab === t.id ? "page" : undefined}
+            className={`whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition-colors ${
+              tab === t.id
+                ? "border-[#884A20] text-neutral-900 font-semibold"
+                : "border-transparent text-neutral-500 hover:text-neutral-800"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
 
-      {locationError && (
-        <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3">{locationError}</p>
+      {tab !== "holidays" && (
+        <div className="mb-6 flex flex-wrap items-center gap-2">
+          {locationsLoading ? (
+            <p className="text-sm text-neutral-400">Loading…</p>
+          ) : (
+            locations.map((loc) => (
+              <button
+                key={loc.key}
+                type="button"
+                onClick={() => setSelected(loc.key)}
+                aria-pressed={selected === loc.key}
+                className={`rounded-full px-4 py-2 text-sm transition-colors ${
+                  selected === loc.key
+                    ? "bg-[#884A20] text-white font-semibold"
+                    : "border border-black/15 text-neutral-600 hover:bg-neutral-50"
+                }`}
+              >
+                {loc.name}
+                {!loc.is_bookable && " (not open yet)"}
+              </button>
+            ))
+          )}
+        </div>
       )}
 
-      {current && (
-        <>
-          {/* ── Access + availability ──────────────────────────────────────── */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <div className="rounded-2xl border border-black/10 bg-white p-5">
-              <p className={`${vulfMono.className} font-bold text-sm mb-1`}>Staff Password</p>
-              <p className={`${vulfMono.className} text-xs text-neutral-400 mb-4`}>
-                {current.has_password
-                  ? "This location can log in with its current password."
-                  : "No password set — staff can't log in to this location yet."}
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  placeholder="New password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className={`${inputCls} flex-1`}
-                />
-                <button
-                  onClick={setPassword}
-                  disabled={settingPassword || newPassword.length < 6}
-                  className={`${vulfMono.className} rounded-lg bg-[#519A70] px-4 py-2 text-xs tracking-[0.1em] text-white font-semibold hover:opacity-90 disabled:opacity-40`}
-                >
-                  {settingPassword ? "Saving…" : "Set"}
-                </button>
-              </div>
-              {passwordMessage && <p className="text-xs text-neutral-500 mt-2">{passwordMessage}</p>}
-            </div>
+      {locationError && tab !== "holidays" && (
+        <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3 mb-6">{locationError}</p>
+      )}
 
-            <ManagerCard key={current.key} locationKey={current.key} authHeaders={authHeaders} />
-
-            <div className="rounded-2xl border border-black/10 bg-white p-5">
-              <p className={`${vulfMono.className} font-bold text-sm mb-1`}>Public Booking</p>
-              <p className={`${vulfMono.className} text-xs text-neutral-400 mb-4`}>
-                Whether this location appears as a choice on the public booking page — also
-                controls whether it shows real info or a &quot;Coming Soon&quot; banner on the
-                public Studio Locations page.
-              </p>
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={current.is_bookable}
-                  onChange={toggleBookable}
-                  className="w-4 h-4 accent-[#519A70]"
-                />
-                <span className={`${vulfMono.className} text-sm`}>
-                  {current.is_bookable ? "Bookable now" : "Hidden from customers"}
-                </span>
-              </label>
-            </div>
-          </div>
-
-          {/* ── Capacity ─────────────────────────────────────────────────── */}
-          <div className="rounded-2xl border border-black/10 bg-white p-5">
-            <p className={`${vulfMono.className} font-bold text-sm mb-4`}>Capacity</p>
-            <div className="flex flex-wrap items-end gap-4">
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Studio capacity (per slot)</label>
-                <input
-                  type="number"
-                  min={1}
-                  className={`${inputCls} w-28`}
-                  value={capacityDraft.capacity}
-                  onChange={(e) => setCapacityDraft((s) => ({ ...s, capacity: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Max party size</label>
-                <input
-                  type="number"
-                  min={1}
-                  className={`${inputCls} w-28`}
-                  value={capacityDraft.max_party_size}
-                  onChange={(e) => setCapacityDraft((s) => ({ ...s, max_party_size: e.target.value }))}
-                />
-              </div>
-              <button
-                onClick={saveCapacity}
-                disabled={savingCapacity}
-                className={`${vulfMono.className} rounded-lg bg-[#519A70] px-4 py-2.5 text-xs tracking-[0.1em] text-white font-semibold hover:opacity-90 disabled:opacity-40`}
-              >
-                {savingCapacity ? "Saving…" : "Save"}
-              </button>
-            </div>
-          </div>
-
-          {/* ── Contact info ─────────────────────────────────────────────── */}
-          <div className="rounded-2xl border border-black/10 bg-white p-5">
-            <p className={`${vulfMono.className} font-bold text-sm mb-1`}>Contact Info</p>
-            <p className={`${vulfMono.className} text-xs text-neutral-400 mb-4`}>
-              Shown on the public Studio Locations page. Contact messages and job applications for this studio are sent to its email.
-            </p>
-            <div className="flex flex-wrap items-end gap-4">
-              <div className="flex-1 min-w-[220px]">
-                <label className="block text-xs text-neutral-500 mb-1">Address</label>
-                <input
-                  type="text"
-                  placeholder="218 E University Pkwy, Orem, UT 84058"
-                  className={`${inputCls} w-full`}
-                  value={contactDraft.address}
-                  onChange={(e) => setContactDraft((s) => ({ ...s, address: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Phone</label>
-                <input
-                  type="tel"
-                  placeholder="(801) 361-9066"
-                  className={`${inputCls} w-48`}
-                  value={contactDraft.phone}
-                  onChange={(e) => setContactDraft((s) => ({ ...s, phone: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Email</label>
-                <input
-                  type="email"
-                  placeholder="orem@scorchedstudio.com"
-                  className={`${inputCls} w-60`}
-                  value={contactDraft.email}
-                  onChange={(e) => setContactDraft((s) => ({ ...s, email: e.target.value }))}
-                />
-              </div>
-              {!current.is_bookable && (
-                <div>
-                  <label className="block text-xs text-neutral-500 mb-1">Expected opening</label>
-                  <input
-                    type="text"
-                    placeholder="October 2026"
-                    className={`${inputCls} w-40`}
-                    value={contactDraft.opening_estimate}
-                    onChange={(e) => setContactDraft((s) => ({ ...s, opening_estimate: e.target.value }))}
-                  />
-                </div>
-              )}
-              <button
-                onClick={saveContact}
-                disabled={savingContact}
-                className={`${vulfMono.className} rounded-lg bg-[#519A70] px-4 py-2.5 text-xs tracking-[0.1em] text-white font-semibold hover:opacity-90 disabled:opacity-40`}
-              >
-                {savingContact ? "Saving…" : "Save"}
-              </button>
-            </div>
-          </div>
-
-          {/* ── Weekly hours ─────────────────────────────────────────────── */}
-          <div>
-            <p className={`${vulfMono.className} font-bold text-sm mb-4`}>Weekly Schedule — {current.name}</p>
-
+      {current && tab === "hours" && (
+        <div>
+          <p className="text-sm text-neutral-500 mb-4">
+            The hours {current.name} is open in a normal week. For a one-off change, use Holidays &amp; closures.
+          </p>
             {hoursError && (
               <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3 mb-4">{hoursError}</p>
             )}
@@ -517,7 +423,7 @@ function LocationsDashboard({ token }: { token: string }) {
                         onChange={(e) => updateDay(day.weekday, { is_open: e.target.checked })}
                         className="w-4 h-4 accent-[#519A70]"
                       />
-                      <span className={`${vulfMono.className} text-sm font-medium`}>
+                      <span className="text-sm font-medium">
                         {DAY_LABELS[day.weekday]}
                       </span>
                     </label>
@@ -538,7 +444,7 @@ function LocationsDashboard({ token }: { token: string }) {
                         />
                       </div>
                     ) : (
-                      <span className={`${vulfMono.className} text-xs text-neutral-400 uppercase tracking-wider`}>
+                      <span className="text-sm text-neutral-400">
                         Closed
                       </span>
                     )}
@@ -547,55 +453,169 @@ function LocationsDashboard({ token }: { token: string }) {
               </div>
             )}
 
-            <div className="flex items-center gap-3 mt-4">
-              <button
-                onClick={saveHours}
-                disabled={hoursSaving || hoursLoading}
-                className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl bg-[#519A70] px-5 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90 disabled:opacity-60`}
-              >
-                <Check className="w-3.5 h-3.5" />
-                {hoursSaving ? "SAVING…" : "SAVE HOURS"}
-              </button>
-              {hoursSaved && (
-                <span className={`${vulfMono.className} text-xs text-[#519A70]`}>Saved.</span>
-              )}
-            </div>
+          <div className="flex items-center gap-3 mt-4">
+            <button type="button" onClick={saveHours} disabled={hoursSaving || hoursLoading || !hoursDirty} className={saveCls}>
+              {hoursSaving ? "Saving…" : "Save hours"}
+            </button>
+            {hoursDirty && !hoursSaving && <span className="text-sm text-amber-700">Unsaved changes</span>}
+            {hoursSaved && <span className="text-sm text-[#519A70]">Saved</span>}
           </div>
-        </>
+        </div>
       )}
 
-      {/* ── Holidays and special dates (shared across all locations) ─────── */}
-      <div>
-        <p className={`${vulfMono.className} font-bold text-sm mb-1`}>Holidays &amp; Special Dates</p>
-        <p className={`${vulfMono.className} text-xs text-neutral-400 mb-4`}>
-          Close a date, or open it with different hours than usual. Applies to every location.
-          Adding a date again replaces it.
-        </p>
+      {current && tab === "booking" && (
+        <div className="space-y-6">
+          <div className={cardCls}>
+            <h2 className="text-base font-semibold">Online booking</h2>
+            <p className="text-sm text-neutral-500 mt-1 mb-4">
+              When this is off, customers can&apos;t book {current.name}, and the public Locations page shows it as coming
+              soon. Changes apply right away.
+            </p>
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={current.is_bookable}
+                onChange={toggleBookable}
+                className="w-4 h-4 accent-[#519A70]"
+              />
+              Customers can book this studio
+            </label>
+          </div>
 
-        <div className="rounded-2xl border border-black/10 bg-neutral-50 px-4 sm:px-5 py-3.5 mb-6">
-          <p className={`${vulfMono.className} text-xs font-bold mb-2`}>Closed every year, all locations</p>
-          <ul className="text-xs text-neutral-500 space-y-1">
-            {upcomingFixedHolidays().map((h) => (
-              <li key={h.date}>
-                {h.name} · {new Date(h.date + "T12:00:00").toLocaleDateString("en-US", {
-                  weekday: "short", month: "short", day: "numeric", year: "numeric",
-                })}
-              </li>
-            ))}
-          </ul>
-          <p className="text-xs text-neutral-400 mt-2">Built in. A special date cannot reopen these.</p>
+          <div className={cardCls}>
+            <h2 className="text-base font-semibold mb-4">Booking limits</h2>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <label className="block text-sm font-medium">
+                Seats per time slot
+                <input
+                  type="number"
+                  min={1}
+                  className={`${inputCls} mt-1 block w-full font-normal`}
+                  value={capacityDraft.capacity}
+                  onChange={(e) => setCapacityDraft((s) => ({ ...s, capacity: e.target.value }))}
+                />
+              </label>
+              <label className="block text-sm font-medium">
+                Largest party in one booking
+                <input
+                  type="number"
+                  min={1}
+                  className={`${inputCls} mt-1 block w-full font-normal`}
+                  value={capacityDraft.max_party_size}
+                  onChange={(e) => setCapacityDraft((s) => ({ ...s, max_party_size: e.target.value }))}
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-3 mt-5">
+              <button type="button" onClick={saveCapacity} disabled={savingCapacity} className={saveCls}>
+                {savingCapacity ? "Saving…" : "Save limits"}
+              </button>
+              {savedForm === "booking" && <span className="text-sm text-[#519A70]">Saved</span>}
+            </div>
+          </div>
         </div>
+      )}
 
+      {current && tab === "contact" && (
+        <div className={cardCls}>
+          <p className="text-sm text-neutral-500 mb-5">
+            Shown on the public Locations page. Contact messages and job applications for {current.name} go to this email.
+          </p>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <label className="block text-sm font-medium sm:col-span-2">
+              Address
+              <input
+                type="text"
+                className={`${inputCls} mt-1 block w-full font-normal`}
+                value={contactDraft.address}
+                onChange={(e) => setContactDraft((s) => ({ ...s, address: e.target.value }))}
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Phone
+              <input
+                type="tel"
+                className={`${inputCls} mt-1 block w-full font-normal`}
+                value={contactDraft.phone}
+                onChange={(e) => setContactDraft((s) => ({ ...s, phone: e.target.value }))}
+              />
+            </label>
+            <label className="block text-sm font-medium">
+              Email
+              <input
+                type="email"
+                className={`${inputCls} mt-1 block w-full font-normal`}
+                value={contactDraft.email}
+                onChange={(e) => setContactDraft((s) => ({ ...s, email: e.target.value }))}
+              />
+            </label>
+            {!current.is_bookable && (
+              <label className="block text-sm font-medium">
+                Expected opening
+                <input
+                  type="text"
+                  placeholder="e.g. March 2027"
+                  className={`${inputCls} mt-1 block w-full font-normal`}
+                  value={contactDraft.opening_estimate}
+                  onChange={(e) => setContactDraft((s) => ({ ...s, opening_estimate: e.target.value }))}
+                />
+              </label>
+            )}
+          </div>
+          <div className="flex items-center gap-3 mt-5">
+            <button type="button" onClick={saveContact} disabled={savingContact} className={saveCls}>
+              {savingContact ? "Saving…" : "Save contact details"}
+            </button>
+            {savedForm === "contact" && <span className="text-sm text-[#519A70]">Saved</span>}
+          </div>
+        </div>
+      )}
+
+      {current && tab === "logins" && (
+        <div className="space-y-6">
+          <div className={cardCls}>
+            <h2 className="text-base font-semibold">Counter login</h2>
+            <p className="text-sm text-neutral-500 mt-1 mb-4">
+              The password everyone at {current.name} shares for bookings, waivers and printing.{" "}
+              {current.has_password ? "A password is set. Enter a new one to replace it." : "No password is set, so staff can't log in yet."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                aria-label="New counter password"
+                placeholder="New password, 6+ characters"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className={`${inputCls} flex-1 min-w-[14rem]`}
+              />
+              <button type="button" onClick={setPassword} disabled={settingPassword || newPassword.length < 6} className={saveCls}>
+                {settingPassword ? "Saving…" : current.has_password ? "Change password" : "Set password"}
+              </button>
+            </div>
+            {passwordMessage && <p className="text-sm text-neutral-500 mt-2">{passwordMessage}</p>}
+          </div>
+
+          <ManagerCard key={current.key} locationKey={current.key} authHeaders={authHeaders} />
+        </div>
+      )}
+
+      {tab === "holidays" && (
+        <div>
+          <p className="text-sm text-neutral-500 mb-4">
+            Close a day, or open it with different hours. This applies to every studio. Adding a date again replaces it.
+          </p>
         {blockedError && (
           <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3 mb-4">{blockedError}</p>
         )}
 
-        <form onSubmit={addBlockedDate} className="flex flex-wrap items-end gap-3 mb-6">
+        <form onSubmit={addBlockedDate} className={`${cardCls} flex flex-wrap items-end gap-3 mb-6`}>
           <div>
             <label className="block text-xs text-neutral-500 mb-1">Date</label>
             <input
               type="date"
               required
+              min={todayInDenverYmd()}
               value={newBlockedDate}
               onChange={(e) => setNewBlockedDate(e.target.value)}
               className={inputCls}
@@ -647,25 +667,25 @@ function LocationsDashboard({ token }: { token: string }) {
           <button
             type="submit"
             disabled={addingBlocked}
-            className={`${vulfMono.className} rounded-xl bg-[#884A20] px-5 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90 disabled:opacity-60`}
+            className={saveCls}
           >
-            {addingBlocked ? "ADDING…" : "ADD"}
+            {addingBlocked ? "Adding…" : "Add date"}
           </button>
         </form>
 
         {blockedLoading ? (
           <div className="flex items-center gap-2 text-sm text-neutral-400 py-8 justify-center">
             <span className="inline-block w-4 h-4 border-2 border-neutral-300 border-t-neutral-600 rounded-full animate-spin" />
-            Loading blocked dates…
+            Loading dates…
           </div>
-        ) : blockedDates.length === 0 ? (
-          <p className="text-sm text-neutral-400">No holidays or special dates.</p>
+        ) : upcomingDates.length === 0 ? (
+          <p className="text-sm text-neutral-400">No extra closures or special hours coming up.</p>
         ) : (
           <div className="rounded-2xl border border-black/10 bg-white divide-y divide-black/5">
-            {blockedDates.map((b) => (
+            {upcomingDates.map((b) => (
               <div key={b.date} className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5">
                 <div>
-                  <p className={`${vulfMono.className} text-sm font-medium`}>
+                  <p className="text-sm font-medium">
                     {new Date(b.date + "T12:00:00").toLocaleDateString("en-US", {
                       weekday: "short", month: "short", day: "numeric", year: "numeric",
                     })}
@@ -690,7 +710,22 @@ function LocationsDashboard({ token }: { token: string }) {
             ))}
           </div>
         )}
-      </div>
+        <div className="rounded-2xl border border-black/10 bg-neutral-50 px-4 sm:px-5 py-3.5 mt-6">
+          <p className="text-sm font-semibold mb-2">Closed every year, all locations</p>
+          <ul className="text-xs text-neutral-500 space-y-1">
+            {upcomingFixedHolidays().map((h) => (
+              <li key={h.date}>
+                {h.name} · {new Date(h.date + "T12:00:00").toLocaleDateString("en-US", {
+                  weekday: "short", month: "short", day: "numeric", year: "numeric",
+                })}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-neutral-400 mt-2">These are built in and cannot be reopened here.</p>
+        </div>
+
+        </div>
+      )}
     </section>
   );
 }
@@ -754,16 +789,16 @@ function ManagerCard({ locationKey, authHeaders }: { locationKey: LocationKey; a
   }
 
   return (
-    <div className="rounded-2xl border border-black/10 bg-white p-5">
-      <p className={`${vulfMono.className} font-bold text-sm mb-1`}>Manager</p>
-      <p className={`${vulfMono.className} text-xs text-neutral-400 mb-4`}>
-        The manager logs in with their own password to make staff discount codes for this location.
+    <div className={cardCls}>
+      <h2 className="text-base font-semibold">Manager login</h2>
+      <p className="text-sm text-neutral-500 mt-1 mb-4">
+        One person per studio, with their own password. They see everything the counter login does, plus Staff codes.
       </p>
       {!info ? (
         <p className={`${vulfMono.className} text-xs text-neutral-400`}>{message ?? "Loading…"}</p>
       ) : (
         <div className="space-y-3">
-          <select className={`${inputCls} w-full`} value={managerId} onChange={(e) => setManagerId(e.target.value)}>
+          <select aria-label="Manager" className={`${inputCls} w-full`} value={managerId} onChange={(e) => setManagerId(e.target.value)}>
             <option value="">No manager</option>
             {here.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
@@ -787,9 +822,9 @@ function ManagerCard({ locationKey, authHeaders }: { locationKey: LocationKey; a
           <button
             onClick={save}
             disabled={saving || needsPassword || (!changedManager && !password) || (!!password && password.length < 8)}
-            className={`${vulfMono.className} rounded-lg bg-[#519A70] px-4 py-2 text-xs tracking-[0.1em] text-white font-semibold hover:opacity-90 disabled:opacity-40`}
+            className={saveCls}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving…" : "Save manager"}
           </button>
           {needsPassword && <p className="text-xs text-amber-700">Set a password so the manager can log in.</p>}
           {message && <p className="text-xs text-neutral-500">{message}</p>}

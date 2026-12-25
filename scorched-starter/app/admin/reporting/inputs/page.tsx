@@ -388,9 +388,9 @@ export default function AdminReportInputsPage() {
     <section className="container-px py-10 max-w-4xl mx-auto">
       <div className="mb-8">
         <p className="eyebrow text-brand">Admin</p>
-        <h1 className="h2 font-bold">Report inputs</h1>
+        <h1 className="h2 font-bold">Targets</h1>
         <p className="text-sm text-neutral-500 mt-2 max-w-xl">
-          These numbers feed the Plan group of the dashboard (Targets and Normalized EBITDA). It shows them after its next data refresh.
+          Monthly targets show in Reports, under This week and Money. EBITDA adjustments show under For the accountant.
         </p>
       </div>
       <div className="space-y-6">

@@ -144,7 +144,7 @@ function ProductsDashboard({ token }: { token: string }) {
       {/* Header */}
       <div className="flex items-end justify-between mb-8">
         <div>
-          <h1 className="h2 font-bold">Products</h1>
+          <h1 className="h2 font-bold">Print sizes</h1>
         </div>
         <button
           onClick={() => { setShowAdd(true); setError(null); }}

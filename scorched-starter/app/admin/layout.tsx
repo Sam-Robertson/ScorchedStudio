@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { vulfMono } from "@/app/fonts";
@@ -10,14 +10,12 @@ import AdminSearch, { AdminSearchButton, useAdminSearchHotkey, type SearchablePa
 import clsx from "clsx";
 import "./admin-theme.css";
 import {
-  AlertTriangle,
   ArrowLeft,
   BarChart2,
   Boxes,
   Briefcase,
   CalendarDays,
   ChevronDown,
-  ChevronRight,
   ClipboardList,
   Clock,
   FileText,
@@ -38,69 +36,75 @@ import {
   Sun,
   Tag,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 
 // ── Nav config ────────────────────────────────────────────────────────────────
 
-const IN_STUDIO_NAV = [
-  { href: "/admin/bookings",    label: "Bookings",     icon: ClipboardList },
-  { href: "/admin/waivers",     label: "Waivers",      icon: FileText },
-  { href: "/admin/print-queue", label: "Print Queue",  icon: Printer },
-  { href: "/admin/requests",    label: "Requests",     icon: AlertTriangle },
-  { href: "/admin/memberships", label: "Memberships",  icon: Users },
-  // Shown to the full admin and to a location's manager login only; the
-  // shared counter login never sees it (filtered in inStudioNav below).
-  { href: "/admin/staff-codes", label: "Staff codes",  icon: Tag, managerOnly: true },
+type NavPage = {
+  href: string;
+  label: string;
+  icon: React.ElementType;
+  // Former names, so search still finds a page by what it used to be called.
+  also?: string;
+};
+type NavSection = { id: string; label: string; pages: NavPage[] };
+
+const BOOKINGS: NavPage    = { href: "/admin/bookings",    label: "Bookings",           icon: ClipboardList };
+const WAIVERS: NavPage     = { href: "/admin/waivers",     label: "Waivers",            icon: FileText };
+const PRINT_QUEUE: NavPage = { href: "/admin/print-queue", label: "Print queue",        icon: Printer };
+const REPAIRS: NavPage     = { href: "/admin/requests",    label: "Repairs & supplies", icon: Wrench, also: "Requests broken equipment low inventory" };
+const MEMBERSHIPS: NavPage = { href: "/admin/memberships", label: "Memberships",        icon: Users };
+const STAFF_CODES: NavPage = { href: "/admin/staff-codes", label: "Staff codes",        icon: Tag, also: "Bonuses discount" };
+
+// The full admin's sidebar. Each page appears once, under the thing it is
+// about, and section headings only open and close; they are never links.
+const ADMIN_SECTIONS: NavSection[] = [
+  { id: "daily", label: "Day to day", pages: [
+    BOOKINGS,
+    { href: "/admin/events", label: "Events", icon: CalendarDays },
+    WAIVERS,
+    PRINT_QUEUE,
+    REPAIRS,
+  ] },
+  { id: "customers", label: "Customers", pages: [
+    MEMBERSHIPS,
+    { href: "/admin/courses",   label: "Courses",           icon: GraduationCap },
+    { href: "/admin/customers", label: "Customer accounts", icon: UserRound },
+  ] },
+  { id: "marketing", label: "Marketing", pages: [
+    { href: "/admin/marketing", label: "Emails & texts", icon: Megaphone, also: "Marketing campaigns subscribers sms" },
+    { href: "/admin/social",    label: "Social media",   icon: Share2 },
+  ] },
+  { id: "money", label: "Money & reports", pages: [
+    { href: "/admin/reporting",        label: "Reports",               icon: BarChart2, also: "Reporting" },
+    { href: "/admin/accounting",       label: "Accounting",            icon: Landmark },
+    { href: "/admin/reporting/inputs", label: "Targets", icon: PenLine, also: "Report inputs adjustments EBITDA" },
+  ] },
+  { id: "stock", label: "Stock & art", pages: [
+    { href: "/admin/inventory", label: "Inventory",       icon: Boxes },
+    { href: "/admin/products",  label: "Print sizes",     icon: Package, also: "Products dimensions" },
+    { href: "/admin/artwork",   label: "Artwork on loan", icon: Palette },
+  ] },
+  { id: "team", label: "Team", pages: [
+    { href: "/admin/projects", label: "Projects",     icon: KanbanSquare },
+    STAFF_CODES,
+    { href: "/admin/careers",  label: "Job openings", icon: Briefcase, also: "Careers" },
+  ] },
+  { id: "settings", label: "Settings", pages: [
+    { href: "/admin/locations", label: "Hours & locations", icon: Clock, also: "Operations holidays closures capacity passwords" },
+  ] },
 ];
 
-function inStudioNav(role: Role, manager: boolean) {
-  if (role === "marketing") return [];
-  return IN_STUDIO_NAV.filter((item) => !("managerOnly" in item && item.managerOnly) || role === "admin" || manager);
-}
-
-// Grouped so the sidebar stays short. Every group's parent href is a real page,
-// so clicking the group name goes somewhere rather than only toggling.
-const ADMIN_NAV = [
-  // Reports live under /admin/reporting, one page per question with their
-  // own tab bar (components/admin/reporting/ui.tsx); Report inputs holds the
-  // two hand-entered datasets they report on.
-  { href: "/admin/reporting",  label: "Reporting",  icon: BarChart2, children: [
-    { href: "/admin/reporting", label: "Reports", icon: BarChart2, exact: true },
-    { href: "/admin/accounting",       label: "Accounting",    icon: Landmark },
-    { href: "/admin/reporting/inputs", label: "Report inputs", icon: PenLine },
-  ] },
-  { href: "/admin/customers",  label: "Customers",  icon: UserRound, children: [
-    { href: "/admin/customers", label: "Accounts",  icon: UserRound },
-    { href: "/admin/marketing", label: "Marketing", icon: Megaphone },
-  ] },
-  { href: "/admin/locations",  label: "Operations", icon: Clock, children: [
-    { href: "/admin/locations", label: "Locations", icon: Clock },
-    { href: "/admin/events",    label: "Events",    icon: CalendarDays },
-  ] },
-  // Products had no nav entry at all and was reachable only from inside the
-  // print queue, which is why it lives here rather than staying hidden.
-  { href: "/admin/courses",    label: "Studio",     icon: GraduationCap, children: [
-    { href: "/admin/courses",   label: "Courses",   icon: GraduationCap },
-    { href: "/admin/inventory", label: "Inventory", icon: Boxes },
-    { href: "/admin/products",  label: "Products",  icon: Package },
-    { href: "/admin/artwork",   label: "Artwork",   icon: Palette },
-  ] },
-  // Boards was a 77 line hub page whose only job was linking to Projects and
-  // Social. They are children here instead, which saves a click on the two
-  // largest pages in the admin.
-  { href: "/admin/boards",     label: "Team",       icon: KanbanSquare, children: [
-    { href: "/admin/projects", label: "Projects", icon: KanbanSquare },
-    { href: "/admin/social",   label: "Social",   icon: Share2 },
-    { href: "/admin/careers",  label: "Careers",  icon: Briefcase },
-  ] },
-];
-
-const IN_STUDIO_PATHS = IN_STUDIO_NAV.map((item) => item.href);
+// A location's login gets one short flat list. Staff codes shows for the
+// location's manager only, never for the shared counter login.
+const LOCATION_NAV: NavPage[] = [BOOKINGS, WAIVERS, PRINT_QUEUE, REPAIRS, MEMBERSHIPS, STAFF_CODES];
+const LOCATION_PATHS = LOCATION_NAV.map((page) => page.href);
 
 // The social media manager's login (role "marketing"). The API enforces the
 // same list; this only keeps her on pages that will load.
-const MARKETING_NAV = [
+const MARKETING_NAV: NavPage[] = [
   { href: "/admin/reporting/marketing", label: "Reports",   icon: BarChart2 },
   { href: "/admin/bookings",            label: "Bookings",  icon: ClipboardList },
   { href: "/admin/events",              label: "Events",    icon: CalendarDays },
@@ -109,231 +113,118 @@ const MARKETING_NAV = [
 ];
 const MARKETING_PATHS = MARKETING_NAV.map((item) => item.href);
 
-// Every page the search palette can jump to, for this role. Group parents are
-// listed too (they are real pages) unless a child already has the same href.
-function searchablePages(role: Role, manager: boolean): SearchablePage[] {
-  if (role === "marketing") return MARKETING_NAV.map(({ href, label, icon }) => ({ href, label, icon }));
-  const pages: SearchablePage[] = inStudioNav(role, manager).map(({ href, label, icon }) => ({ href, label, icon, section: "In Studio" }));
-  if (role !== "admin") return pages;
-  for (const item of ADMIN_NAV) {
-    const children = item.children ?? [];
-    if (!children.some((c) => c.href === item.href)) {
-      pages.push({ href: item.href, label: item.label, icon: item.icon });
-    }
-    for (const child of children) pages.push({ ...child, section: item.label });
+function navSections(role: Role, manager: boolean): NavSection[] {
+  if (role === "admin") return ADMIN_SECTIONS;
+  if (role === "marketing") return [{ id: "marketing", label: "", pages: MARKETING_NAV }];
+  return [{ id: "location", label: "", pages: LOCATION_NAV.filter((p) => p !== STAFF_CODES || manager) }];
+}
+
+// The one page to highlight: the longest match, so Targets
+// (/admin/reporting/inputs) does not light up Reports as well.
+function activeHref(sections: NavSection[], pathname: string | null): string | null {
+  let best: string | null = null;
+  for (const { href } of sections.flatMap((s) => s.pages)) {
+    if ((pathname === href || pathname?.startsWith(`${href}/`)) && href.length > (best?.length ?? 0)) best = href;
   }
-  return pages;
+  return best;
+}
+
+// Every page the search palette can jump to, for this role.
+function searchablePages(role: Role, manager: boolean): SearchablePage[] {
+  return navSections(role, manager).flatMap((section) =>
+    section.pages.map((page) => ({ ...page, section: section.label || undefined })),
+  );
 }
 const LOCATION_NAME: Record<LocationKey, string> = { orem: "Orem", slc: "Salt Lake City" };
 
 // ── Nav item ──────────────────────────────────────────────────────────────────
 
-function NavItem({
-  href,
-  label,
-  icon: Icon,
-  pathname,
-  onClick,
-  external,
-  exact,
-}: {
-  href: string;
-  label: string;
-  icon: React.ElementType;
-  pathname: string | null;
-  onClick?: () => void;
-  // Active only on this exact path, not on pages below it.
-  exact?: boolean;
-  // Opens in a new tab and is never "active": the report dashboards live on
-  // claude.ai, so there is no in-app route to match.
-  external?: boolean;
-}) {
-  const active = !external && (exact ? pathname === href : pathname?.startsWith(href));
-  const className = clsx(
-    vulfMono.className,
-    "flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] transition-colors",
-    active
-      ? "bg-[#884A20] text-white font-semibold"
-      : "text-neutral-500 hover:bg-black/5 hover:text-neutral-900"
-  );
-  if (external) {
-    return (
-      <a href={href} target="_blank" rel="noopener noreferrer" onClick={onClick} className={className}>
-        <Icon className="w-4 h-4 flex-shrink-0" />
-        {label}
-      </a>
-    );
-  }
+function NavItem({ page, active, onClick }: { page: NavPage; active: boolean; onClick?: () => void }) {
+  const Icon = page.icon;
   return (
-    <Link href={href} onClick={onClick} className={className}>
+    <Link
+      href={page.href}
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={clsx(
+        "flex items-center gap-3 px-3 py-2.5 md:py-1.5 rounded-lg text-sm transition-colors",
+        active
+          ? "bg-[#884A20] text-white font-semibold"
+          : "text-neutral-600 hover:bg-black/5 hover:text-neutral-900"
+      )}
+    >
       <Icon className="w-4 h-4 flex-shrink-0" />
-      {label}
+      {page.label}
     </Link>
   );
 }
 
-// ── Nav group ─────────────────────────────────────────────────────────────────
+// ── Nav sections ──────────────────────────────────────────────────────────────
 //
-// Two shapes from one component. On desktop the children fly out to the right
-// of the sidebar on hover or focus; in the mobile drawer they expand inline,
-// because a 16rem drawer has nothing to the right of it.
-//
-// The flyout is position:fixed rather than absolute. The sidebar is
-// overflow-hidden and the nav inside it is overflow-y-auto, so an absolutely
-// positioned panel would be clipped by both. Fixed escapes them, since nothing
-// in the chain creates a containing block, but it means the panel has to be
-// placed from a measured rect rather than by CSS.
+// Sections open in place, the same way on desktop and in the mobile drawer.
+// Which ones are open is remembered per device; opening a page also opens the
+// section it lives in, so the current page is always visible in the list.
 
-function NavGroup({
-  href,
-  label,
-  icon: Icon,
-  children,
-  pathname,
-  onClick,
-  flyout,
-}: {
-  href: string;
-  label: string;
-  icon: React.ElementType;
-  children: { href: string; label: string; icon: React.ElementType; external?: boolean; exact?: boolean }[];
-  pathname: string | null;
-  onClick?: () => void;
-  flyout?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  // Leaving the trigger on the way to the panel would otherwise close it before
-  // the pointer arrives.
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+const OPEN_SECTIONS_KEY = "admin-nav-open";
 
-  const onChildRoute = children.some((c) => !c.external && pathname?.startsWith(c.href));
-  const isActiveGroup = pathname?.startsWith(href) || onChildRoute;
-
-  function place() {
-    const rect = rowRef.current?.getBoundingClientRect();
-    if (rect) setPos({ top: rect.top, left: rect.right + 8 });
-  }
-
-  function show() {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    place();
-    setOpen(true);
-  }
-
-  function hideSoon() {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(() => setOpen(false), 120);
-  }
+function useOpenSections(activeSection: string | undefined) {
+  const [open, setOpen] = useState<string[]>(["daily"]);
 
   useEffect(() => {
-    if (!open) return;
-    const close = () => setOpen(false);
-    window.addEventListener("resize", close);
-    // The nav scrolls, so a panel pinned to a stale rect would detach from its
-    // trigger. Closing is less jarring than chasing it.
-    window.addEventListener("scroll", close, true);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+    let saved: string[] = ["daily"];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(OPEN_SECTIONS_KEY) ?? "null");
+      if (Array.isArray(parsed)) saved = parsed.filter((id) => typeof id === "string");
+    } catch {}
+    setOpen(activeSection && !saved.includes(activeSection) ? [...saved, activeSection] : saved);
+  }, [activeSection]);
 
-  useEffect(() => () => {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
+  const toggle = useCallback((id: string) => {
+    setOpen((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try { localStorage.setItem(OPEN_SECTIONS_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
   }, []);
 
-  const parentRow = (
-    <div className="flex items-center gap-1" ref={rowRef}>
-      <Link
-        href={href}
-        onClick={onClick}
-        className={clsx(
-          vulfMono.className,
-          "flex-1 flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] transition-colors",
-          isActiveGroup && !onChildRoute
-            ? "bg-[#884A20] text-white font-semibold"
-            : onChildRoute
-              ? "text-neutral-900 font-semibold bg-black/5"
-              : "text-neutral-500 hover:bg-black/5 hover:text-neutral-900"
-        )}
-      >
-        <Icon className="w-4 h-4 flex-shrink-0" />
-        {label}
-      </Link>
-      <button
-        type="button"
-        onClick={() => (open ? setOpen(false) : show())}
-        aria-expanded={open}
-        aria-label={open ? `Collapse ${label}` : `Expand ${label}`}
-        className="p-2 rounded-lg text-neutral-400 hover:bg-black/5 hover:text-neutral-700 transition-colors"
-      >
-        {flyout ? (
-          <ChevronRight className={clsx("w-3.5 h-3.5 transition-transform", open && "rotate-90")} />
-        ) : (
-          <ChevronDown className={clsx("w-3.5 h-3.5 transition-transform", open && "rotate-180")} />
-        )}
-      </button>
-    </div>
-  );
+  return [open, toggle] as const;
+}
 
-  // Mobile drawer: expand in place, and stay open while the route is inside the
-  // group so the current page is visible without reopening it.
-  if (!flyout) {
-    const expanded = open || isActiveGroup;
-    return (
-      <div>
-        {parentRow}
-        {expanded && (
-          <div className="ml-4 mt-0.5 space-y-0.5 border-l border-black/8 pl-2">
-            {children.map((child) => (
-              <NavItem key={child.href} {...child} pathname={pathname} onClick={onClick} />
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
+function NavSections({ sections, pathname, onNavClick }: { sections: NavSection[]; pathname: string | null; onNavClick?: () => void }) {
+  const active = activeHref(sections, pathname);
+  const activeSection = sections.find((s) => s.pages.some((p) => p.href === active))?.id;
+  const [open, toggle] = useOpenSections(activeSection);
 
   return (
-    <div onMouseEnter={show} onMouseLeave={hideSoon} onFocus={show} onBlur={hideSoon}>
-      {parentRow}
-      {open && pos && (
-        <div
-          role="menu"
-          aria-label={label}
-          onMouseEnter={show}
-          onMouseLeave={hideSoon}
-          style={{ position: "fixed", top: pos.top, left: pos.left }}
-          className="z-40 min-w-[11rem] rounded-xl border border-black/10 bg-white p-1.5 shadow-xl"
-        >
-          <p
-            className={clsx(
-              vulfMono.className,
-              "px-2 pb-1 pt-0.5 text-[10px] uppercase tracking-widest text-neutral-400"
+    <div className="space-y-1">
+      {sections.map((section) => {
+        const expanded = !section.label || open.includes(section.id);
+        const listId = `admin-nav-${section.id}`;
+        return (
+          <div key={section.id}>
+            {section.label && (
+              <button
+                type="button"
+                onClick={() => toggle(section.id)}
+                aria-expanded={expanded}
+                aria-controls={listId}
+                className={clsx(
+                  "flex w-full items-center justify-between rounded-lg px-3 py-2.5 md:py-2 text-left text-sm font-semibold transition-colors hover:bg-black/5",
+                  section.id === activeSection ? "text-[#884A20]" : "text-neutral-900"
+                )}
+              >
+                {section.label}
+                <ChevronDown className={clsx("w-3.5 h-3.5 text-neutral-400 transition-transform", expanded && "rotate-180")} />
+              </button>
             )}
-          >
-            {label}
-          </p>
-          <div className="space-y-0.5">
-            {children.map((child) => (
-              <NavItem
-                key={child.href}
-                {...child}
-                pathname={pathname}
-                onClick={() => {
-                  setOpen(false);
-                  onClick?.();
-                }}
-              />
-            ))}
+            <div id={listId} hidden={!expanded} className={clsx("space-y-0.5", section.label && "pb-2")}>
+              {section.pages.map((page) => (
+                <NavItem key={page.href} page={page} active={page.href === active} onClick={onNavClick} />
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })}
     </div>
   );
 }
@@ -350,7 +241,6 @@ function SidebarContent({
   onSearch,
   theme,
   onToggleTheme,
-  flyout,
 }: {
   pathname: string | null;
   role: Role;
@@ -361,8 +251,6 @@ function SidebarContent({
   onSearch: () => void;
   theme: AdminTheme;
   onToggleTheme: () => void;
-  // True for the fixed desktop sidebar, false for the mobile drawer.
-  flyout?: boolean;
 }) {
   return (
     <div className="flex flex-col h-full">
@@ -390,43 +278,7 @@ function SidebarContent({
 
       {/* Nav links */}
       <nav className="flex-1 overflow-y-auto px-3 py-4">
-        {role === "marketing" ? (
-          <div className="space-y-0.5 mb-4">
-            {MARKETING_NAV.map(({ href, label, icon }) => (
-              <NavItem key={href} href={href} label={label} icon={icon} pathname={pathname} onClick={onNavClick} />
-            ))}
-          </div>
-        ) : (
-          <>
-            <p className={clsx(vulfMono.className, "text-[9px] uppercase tracking-widest text-neutral-400 px-3 mb-1")}>
-              In Studio
-            </p>
-            <div className="space-y-0.5 mb-4">
-              {inStudioNav(role, manager).map(({ href, label, icon }) => (
-                <NavItem key={href} href={href} label={label} icon={icon} pathname={pathname} onClick={onNavClick} />
-              ))}
-            </div>
-          </>
-        )}
-
-        {role === "admin" && (
-          <>
-            <div className="border-t border-black/8 mb-4" />
-
-            <p className={clsx(vulfMono.className, "text-[9px] uppercase tracking-widest text-neutral-400 px-3 mb-1")}>
-              Admin
-            </p>
-            <div className="space-y-0.5">
-              {ADMIN_NAV.map((item) =>
-                item.children ? (
-                  <NavGroup key={item.href} {...item} pathname={pathname} onClick={onNavClick} flyout={flyout} />
-                ) : (
-                  <NavItem key={item.href} {...item} pathname={pathname} onClick={onNavClick} />
-                )
-              )}
-            </div>
-          </>
-        )}
+        <NavSections sections={navSections(role, manager)} pathname={pathname} onNavClick={onNavClick} />
       </nav>
 
       {/* Theme + log out */}
@@ -499,7 +351,7 @@ function AdminShell({
       router.replace("/admin/reporting/marketing");
       return;
     }
-    if (role === "location" && pathname && !IN_STUDIO_PATHS.some((p) => pathname.startsWith(p))) {
+    if (role === "location" && pathname && !LOCATION_PATHS.some((p) => pathname.startsWith(p))) {
       router.replace("/admin/bookings");
     }
   }, [role, pathname, router]);
@@ -509,7 +361,7 @@ function AdminShell({
       {/* ── Desktop sidebar — full height: the public header hides on /admin,
           so there's no offset to leave room for. */}
       <aside className="hidden md:flex flex-col fixed top-0 left-0 h-screen w-56 bg-white border-r border-black/10 z-30 overflow-hidden">
-        <SidebarContent pathname={pathname} role={role} manager={manager} location={location} onLogout={onLogout} onSearch={openSearch} theme={theme} onToggleTheme={onToggleTheme} flyout />
+        <SidebarContent pathname={pathname} role={role} manager={manager} location={location} onLogout={onLogout} onSearch={openSearch} theme={theme} onToggleTheme={onToggleTheme} />
       </aside>
 
       {/* ── Mobile top bar */}
