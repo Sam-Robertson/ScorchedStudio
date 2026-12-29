@@ -173,6 +173,21 @@ export type EventRecord = {
   updated_at: string;
 };
 
+export type ContactInquiryRecord = {
+  id: string;
+  source: string;
+  location: "orem" | "slc" | null;
+  name: string;
+  email: string;
+  phone: string | null;
+  group_size: string | null;
+  preferred_date: string | null;
+  message: string | null;
+  email_sent: boolean;
+  handled_at: string | null;
+  created_at: string;
+};
+
 export type ResponsibilityRecord = {
   id: string;
   text: string;

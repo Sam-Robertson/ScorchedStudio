@@ -6,6 +6,7 @@ import { vulfMono } from "@/app/fonts";
 import { getAdminToken } from "@/lib/adminAuth";
 import { ChevronLeft, ChevronRight, Plus, X, Trash2, Pencil } from "lucide-react";
 import type { EventRecord } from "@/lib/supabase";
+import Inquiries from "@/components/admin/Inquiries";
 import LocationFilter, { type LocationFilterValue } from "@/components/admin/LocationFilter";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -355,6 +356,8 @@ export default function AdminEventsPage() {
           </button>
         </div>
       </div>
+
+      {token && <Inquiries token={token} location={locationFilter} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_220px] gap-6">
         {/* Calendar */}

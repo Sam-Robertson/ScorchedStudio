@@ -59,6 +59,6 @@ rules, update its prompt with RemoteTrigger `update`.
 - Monthly targets and normalized EBITDA adjustments are entered at Admin, Reporting,
   Report inputs; the dashboard reads them live.
 - The Website tab and the facts' `web` section need `GA_PROPERTY_ID` and
-  `GA_SERVICE_ACCOUNT_JSON` in Vercel (set 2026-12-04).
+  `GA_SERVICE_ACCOUNT_JSON` in Vercel (set 2026-12-29).
 - To change a report, edit its page under `scorched-starter/app/admin/reporting/` and its
   builder under `scorched-starter/lib/reporting/`, then deploy the site.

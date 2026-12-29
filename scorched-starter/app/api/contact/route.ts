@@ -2,6 +2,7 @@
 import { Resend } from "resend";
 import { z } from "zod";
 import { getLocationContactEmail } from "@/lib/locations";
+import { getSupabase } from "@/lib/supabase";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -75,13 +76,42 @@ export async function POST(req: Request) {
       data.message ?? "",
     ].filter(Boolean);
 
-    await resend.emails.send({
+    // The main inbox gets a copy of what goes to a studio's own inbox.
+    const main = process.env.CONTACT_TO;
+    const cc = main && main.toLowerCase() !== to.toLowerCase() ? main : undefined;
+
+    // Resend reports a rejected send in `error` rather than throwing.
+    const { error: sendError } = await resend.emails.send({
       from: process.env.CONTACT_FROM,
       to,
+      cc,
       subject: location ? `New contact (${location.name}): ${data.name}` : `New contact: ${data.name}`,
       replyTo: data.email,
       text: lines.join("\n"),
     });
+    if (sendError) console.error("CONTACT_EMAIL_ERROR", sendError);
+
+    // Keep the inquiry in admin either way. A failed save is logged and does
+    // not fail the request, since the email already went out.
+    const { error: saveError } = await getSupabase().from("contact_inquiries").insert({
+      source: data.source,
+      location: data.location ?? null,
+      name: data.name,
+      email: data.email,
+      phone: data.phone ?? null,
+      group_size: data.groupSize ?? null,
+      preferred_date: data.date ?? null,
+      message: data.message ?? null,
+      email_sent: !sendError,
+    });
+    if (saveError) console.error("CONTACT_SAVE_ERROR", saveError);
+
+    if (sendError) {
+      return new Response(JSON.stringify({ error: "Email failed" }), {
+        status: 502,
+        headers: { "content-type": "application/json" },
+      });
+    }
 
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
