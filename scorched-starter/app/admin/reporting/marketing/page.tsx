@@ -9,7 +9,7 @@ import { vulfMono } from "@/app/fonts";
 import { useAdminSession } from "@/lib/adminSession";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { MarketingMonth, MarketingReport } from "@/lib/marketing-report";
-import { ReportPage, tooltipStyle } from "@/components/admin/reporting/ui";
+import { ReportPage, Tile, tooltipStyle } from "@/components/admin/reporting/ui";
 
 // Categorical slots 1 and 2 of the validated chart palette.
 const BLUE = "#257de0";
@@ -31,9 +31,9 @@ const LOCATIONS = [
 // before that).
 const BASES = [
   { key: "all", chip: "All bookings", tile: "All bookings", column: "All bookings" },
-  { key: "said", chip: "Said social media", tile: "Bookings that said Instagram, Facebook or TikTok", column: "Said social media" },
-  { key: "links", chip: "Tapped a social link", tile: "Bookings through a social link", column: "Social links" },
-  { key: "ads", chip: "Tapped an ad", tile: "Bookings through an ad link", column: "Ad links" },
+  { key: "said", chip: "Said social media", tile: "Social media bookings", column: "Said social media" },
+  { key: "links", chip: "Tapped a social link", tile: "Social link bookings", column: "Social links" },
+  { key: "ads", chip: "Tapped an ad", tile: "Ad link bookings", column: "Ad links" },
 ] as const;
 type Basis = (typeof BASES)[number]["key"];
 
@@ -43,8 +43,6 @@ function counted(m: MarketingMonth, basis: Basis): { bookings: number; guests: n
   if (!m.links) return null;
   return basis === "links" ? m.links : { bookings: m.paidClicks, guests: m.paidGuests };
 }
-
-const AD_LINK_TAGS = "utm_source={{site_source_name}}&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}";
 
 const money0 = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 const money2 = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -78,12 +76,11 @@ export default function MarketingReportPage() {
 
   const totals = useMemo(() => {
     if (!report) return null;
-    const t = { meta: 0, tiktok: 0, spend: 0, bookings: 0, social: 0, socialGuests: 0, instagram: 0, facebook: 0, tiktokBookings: 0, paidClicks: 0, linkInBio: 0 };
+    const t = { meta: 0, tiktok: 0, spend: 0, bookings: 0, social: 0, socialGuests: 0, instagram: 0, facebook: 0, tiktokBookings: 0 };
     for (const m of report.months) {
       t.meta += m.spend.meta; t.tiktok += m.spend.tiktok; t.spend += m.spend.total;
       t.bookings += m.bookings; t.social += m.social.bookings; t.socialGuests += m.social.guests;
       t.instagram += m.social.instagram; t.facebook += m.social.facebook; t.tiktokBookings += m.social.tiktok;
-      t.paidClicks += m.paidClicks; t.linkInBio += m.linkInBio;
     }
     return t;
   }, [report]);
@@ -154,7 +151,7 @@ export default function MarketingReportPage() {
               value={picked.monthsCounted > 0 ? num(picked.bookings) : "--"}
               sub={
                 basis === "all" ? "every confirmed online booking, however the customer found us"
-                : basis === "said" ? `picked Instagram (${num(totals.instagram)}), Facebook (${num(totals.facebook)}) or TikTok (${num(totals.tiktokBookings)}) on the booking form, of ${num(totals.bookings)} total`
+                : basis === "said" ? `of ${num(totals.bookings)} total, from the booking form: Instagram ${num(totals.instagram)} · TikTok ${num(totals.tiktokBookings)} · Facebook ${num(totals.facebook)}`
                 : picked.monthsCounted === 0 ? `bookings only started saving their link on ${linksSince}`
                 : basis === "links" ? `tapped a link on Instagram, Facebook or TikTok before booking, ads and bio link together, since ${linksSince}`
                 : `tapped a tagged ad before booking, since ${linksSince}`
@@ -172,29 +169,10 @@ export default function MarketingReportPage() {
               }
             />
             <Tile
-              label="Est. value of these bookings"
+              label="Est. booking value"
               value={pickedValue == null ? "--" : money0(pickedValue)}
               sub={price == null ? "no online prepayments to price from" : pickedValue == null ? "no bookings counted this way yet" : `${num(picked.guests)} guests at ${money2(price)} each${picked.spend > 0 ? `, ${money2(pickedValue / picked.spend)} per $1 of ads` : ""}`}
             />
-          </div>
-
-          {/* Ad tracking status */}
-          <div className="rounded-xl border border-black/10 bg-white p-4 mb-6 text-sm">
-            <p className="font-semibold text-neutral-900">
-              {totals.paidClicks > 0
-                ? `${num(totals.paidClicks)} booking${totals.paidClicks === 1 ? "" : "s"} came through a tagged ad link`
-                : `No booking has come through an ad link since ${linksSince}`}
-            </p>
-            <p className="text-neutral-600 mt-1 max-w-3xl">
-              {totals.linkInBio > 0 && `${num(totals.linkInBio)} came through the Instagram bio link, which is organic, not paid. `}
-Meta already marks ad visits as paid, so this is a real count, not missing tracking.
-              To also see which campaign and ad each booking came from, add these URL parameters to every Meta ad (Ads Manager, ad level,
-              Tracking, URL parameters). The site saves them with the booking.
-            </p>
-            <code className="block mt-2 text-xs bg-neutral-50 border border-black/10 rounded-lg px-3 py-2 overflow-x-auto whitespace-nowrap">
-              {AD_LINK_TAGS}
-            </code>
-            <p className="text-xs text-neutral-500 mt-2">For TikTok ads use utm_source=tiktok with the same medium.</p>
           </div>
 
           {report.web && <AdVisits web={report.web} />}
@@ -337,16 +315,6 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
     >
       {children}
     </button>
-  );
-}
-
-function Tile({ label, value, sub }: { label: string; value: string; sub: string }) {
-  return (
-    <div className="rounded-xl border border-black/10 bg-white p-4">
-      <p className={`${vulfMono.className} text-[10px] uppercase tracking-wider text-neutral-400`}>{label}</p>
-      <p className="text-2xl font-bold text-neutral-900 mt-1 tabular-nums">{value}</p>
-      <p className="text-xs text-neutral-500 mt-1">{sub}</p>
-    </div>
   );
 }
 

@@ -205,6 +205,8 @@ export function Delta({ now, prev, label = "vs the period before", invert = fals
   return <span><span className={tone}>{change > 0 ? "+" : ""}{Math.round(change * 100)}%</span> <span className="text-neutral-500">{label}</span></span>;
 }
 
+// Label, value and sub share the parent grid's rows, so the numbers line up
+// across a row of tiles even when one label wraps.
 export function Tile({ label, value, sub, tone, href }: { label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: "good" | "bad"; href?: string }) {
   const body = (
     <>
@@ -213,7 +215,7 @@ export function Tile({ label, value, sub, tone, href }: { label: string; value: 
       {sub && <p className="text-xs text-neutral-500 mt-1 leading-snug">{sub}</p>}
     </>
   );
-  const cls = "block rounded-xl border border-black/10 bg-white p-4";
+  const cls = "grid grid-rows-subgrid row-span-3 gap-y-0 rounded-xl border border-black/10 bg-white p-4";
   return href ? <Link href={href} className={`${cls} hover:border-black/25 transition-colors`}>{body}</Link> : <div className={cls}>{body}</div>;
 }
 

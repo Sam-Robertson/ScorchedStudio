@@ -469,6 +469,7 @@ const REFERRAL_OPTIONS = [
   "Instagram",
   "Facebook",
   "Google Search/Maps",
+  "AI chat",
   "Other",
 ];
 
