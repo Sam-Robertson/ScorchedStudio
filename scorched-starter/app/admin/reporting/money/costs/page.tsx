@@ -1,8 +1,9 @@
 "use client";
 
 // Financials > Costs: one month at a time. What it cost against what came in,
-// where it went, and whether each cost is usual. Picking a cost opens its
-// accounts and points the chart at it; clicking the chart picks the month.
+// where it went, and whether each cost is usual. The chart shows any category,
+// or one account inside it, over time: pick it from the chart's own menu or
+// from the list. Clicking the chart picks the month.
 // "Usual" is the average of the 3 whole months before the one shown.
 // Data from /api/admin/reporting/money?part=costs (lib/reporting/money.ts).
 
@@ -25,7 +26,8 @@ const GROUPS: { key: CostGroup; label: string; note?: string }[] = [
   { key: "other", label: "Everything else" },
 ];
 
-type Selected = CostGroup | "all";
+// What the chart shows: everything, a category, or one account ("6400").
+type Selected = "all" | CostGroup | `${number}`;
 type Account = CostsReport["accounts"][number];
 const monthName = (m: string) => monthLabel(m, true).split(" ")[0];
 const sumMonth = (accounts: Account[], m: string) => accounts.reduce((s, a) => s + (a.byMonth[m] ?? 0), 0);
@@ -38,6 +40,7 @@ export default function CostsPage() {
   const { data, error, loading } = useReport<CostsReport>(`/api/admin/reporting/money?part=costs&months=${range}`);
   const [pickedMonth, setPickedMonth] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selected>("all");
+  const [openGroup, setOpenGroup] = useState<CostGroup | null>(null);
   const [asShare, setAsShare] = useState(false);
 
   const month = data ? (pickedMonth && data.months.includes(pickedMonth) ? pickedMonth : data.current) : "";
@@ -69,7 +72,7 @@ export default function CostsPage() {
 
   const chart = useMemo(() => {
     if (!data) return [];
-    const accounts = selected === "all" ? data.accounts : data.accounts.filter((a) => a.group === selected);
+    const accounts = selected === "all" ? data.accounts : data.accounts.filter((a) => a.group === selected || a.code === selected);
     return data.months.map((m) => {
       const cost = sumMonth(accounts, m), revenue = data.revenue[m] ?? 0;
       return { month: m, label: monthLabel(m) + (m === data.current ? "*" : ""), Cost: asShare ? (revenue > 0 ? Math.round((cost / revenue) * 1000) / 10 : null) : cost, Revenue: revenue };
@@ -77,7 +80,18 @@ export default function CostsPage() {
   }, [data, selected, asShare]);
 
   const at = data?.months.indexOf(month) ?? 0;
-  const group = GROUPS.find((g) => g.key === selected);
+  const label = selected === "all" ? "All costs" : GROUPS.find((g) => g.key === selected)?.label ?? data?.accounts.find((a) => a.code === selected)?.name ?? "";
+  // Only accounts with something in the range, so the menu has no dead ends;
+  // the one being shown always stays, or the menu would name something else.
+  const menu = GROUPS.map((g) => ({
+    ...g,
+    accounts: (data?.accounts ?? []).filter((a) => a.group === g.key && (a.code === selected || data!.months.some((m) => Math.abs(a.byMonth[m] ?? 0) >= 1))).sort((a, b) => a.name.localeCompare(b.name)),
+  }));
+  // Keeps the list in step: choosing an account opens the category it is in.
+  const show = (key: Selected) => {
+    setSelected(key);
+    setOpenGroup(GROUPS.find((g) => g.key === key)?.key ?? data?.accounts.find((a) => a.code === key)?.group ?? null);
+  };
   const showRevenue = selected === "all" && !asShare;
   const left = view ? Math.round(view.revenue) - Math.round(view.total) : 0;
   const max = Math.max(1, ...(view?.groups ?? []).flatMap((g) => [g.now, g.usual ?? 0]));
@@ -121,13 +135,13 @@ export default function CostsPage() {
             </Card>
 
             <div className="grid gap-4 lg:grid-cols-2 items-start">
-              <Card title={`Where it went in ${monthName(month)}`} note="Usual is the average of the 3 months before; the mark on each bar shows it. Pick a cost to see what is in it and its history.">
+              <Card title={`Where it went in ${monthName(month)}`} note="Usual is the average of the 3 months before; the mark on each bar shows it. Pick a cost to see what is in it and chart it over time.">
                 <ul>
                   {view.groups.map((g) => {
-                    const open = selected === g.key;
+                    const open = openGroup === g.key;
                     return (
                       <li key={g.key} className="border-t border-black/5 first:border-t-0">
-                        <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "all" : g.key)} className="group w-full text-left py-3">
+                        <button type="button" aria-expanded={open} onClick={() => show(open ? "all" : g.key)} className="group w-full text-left py-3">
                           <span className="flex items-baseline justify-between gap-3 text-sm">
                             <span className={`inline-flex items-center gap-1.5 text-neutral-900 group-hover:underline ${open ? "font-semibold" : ""}`}>
                               {g.label}
@@ -149,12 +163,13 @@ export default function CostsPage() {
                             {g.note && <p className="text-xs text-neutral-500 mb-2">{g.note}</p>}
                             {g.accounts.length === 0 && <p className="text-xs text-neutral-500">Nothing in this month.</p>}
                             {g.accounts.map((a) => (
-                              <p key={a.code} className="flex justify-between gap-3 text-sm py-1 text-neutral-700">
+                              <button key={a.code} type="button" aria-pressed={selected === a.code} onClick={() => show(selected === a.code ? g.key : (a.code as Selected))}
+                                className={`flex w-full justify-between gap-3 text-sm py-1.5 text-left hover:text-neutral-900 hover:underline ${selected === a.code ? "font-semibold text-neutral-900" : "text-neutral-700"}`}>
                                 <span>{a.name}</span>
                                 <span className="tabular-nums text-right whitespace-nowrap">
                                   {money0(a.now)}{a.usual != null && <span className="text-xs text-neutral-500 inline-block min-w-24">usually {money0(a.usual)}</span>}
                                 </span>
-                              </p>
+                              </button>
                             ))}
                           </div>
                         )}
@@ -166,11 +181,23 @@ export default function CostsPage() {
 
               <Card
                 // Clicking a bar focuses its svg group; the month buttons above are the keyboard way in.
-                className="lg:sticky lg:top-6 [&_g:focus]:outline-none"
-                title={`${group?.label ?? "All costs"} by month`}
+                className="order-first lg:order-none lg:sticky lg:top-6 [&_g:focus]:outline-none"
+                title="Costs over time"
                 action={<div className="flex gap-1.5"><Chip active={!asShare} onClick={() => setAsShare(false)}>Dollars</Chip><Chip active={asShare} onClick={() => setAsShare(true)}>% of revenue</Chip></div>}
                 note={`Click a month to see it. * ${monthName(data.current)} is what has posted so far.`}
               >
+                <label className="block text-xs text-neutral-600 mb-3">
+                  <span className="block mb-1">Category</span>
+                  <select value={selected} onChange={(e) => show(e.target.value as Selected)} className="w-full rounded-lg border border-black/20 bg-white px-3 py-2 text-sm text-neutral-900 outline-none focus:border-black/40">
+                    <option value="all">All costs</option>
+                    {menu.map((g) => (
+                      <optgroup key={g.key} label={g.label}>
+                        <option value={g.key}>{g.accounts.length > 1 ? `${g.label}, all together` : g.label}</option>
+                        {(g.accounts.length > 1 || g.accounts[0]?.code === selected) && g.accounts.map((a) => <option key={a.code} value={a.code}>{a.name}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
                 <Filters><ChipGroup options={options} value={range} onChange={setRange} /></Filters>
                 <ResponsiveContainer width="100%" height={280}>
                   <ComposedChart accessibilityLayer={false} data={chart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} style={{ cursor: "pointer" }}
@@ -178,7 +205,7 @@ export default function CostsPage() {
                     <CartesianGrid stroke={C.grid} vertical={false} />
                     <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} />
                     <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={asShare ? (v) => `${v}%` : moneyK} />
-                    <Tooltip {...tooltipStyle} formatter={(v, name) => [asShare ? `${v}%` : money0(Number(v)), name === "Cost" ? group?.label ?? "All costs" : name]} />
+                    <Tooltip {...tooltipStyle} formatter={(v, name) => [asShare ? `${v}%` : money0(Number(v)), name === "Cost" ? label : name]} />
                     <Bar dataKey="Cost" fill={C.s1} radius={[4, 4, 0, 0]} maxBarSize={36}>
                       {chart.map((r) => <Cell key={r.month} fillOpacity={r.month === month ? 1 : 0.4} />)}
                     </Bar>
