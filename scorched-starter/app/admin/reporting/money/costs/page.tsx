@@ -8,7 +8,7 @@ import { useMemo } from "react";
 import { Bar, CartesianGrid, ComposedChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   C, Card, ChipGroup, DataTable, Delta, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, Stat, Tile, Tiles,
-  axisTick, money0, money2, moneyK, monthLabel, pct, soFarCells, soFarLegend, tooltipStyle, useMonthRange, useReport,
+  axisTick, money0, money2, moneyK, monthLabel, pct, soFarCells, soFarLegend, soFarLine, soFarLineLegend, soFarRows, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
 import type { CostsReport } from "@/lib/reporting/money";
 
@@ -25,21 +25,21 @@ export default function CostsPage() {
   const { months, setMonths, options } = useMonthRange();
   const { data, error, loading } = useReport<CostsReport>(`/api/admin/reporting/money?part=costs&months=${months}`);
 
-  // Whole months, then the month in progress as a lighter last bar. The
-  // share-of-revenue lines stay whole months: a part month's costs and
-  // revenue post on different days, so its ratios swing.
+  // Whole months, then the month in progress: a lighter last bar, and a
+  // dashed last stretch on the share-of-revenue lines.
   const stacked = useMemo(() => (data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
     label: monthLabel(m.month) + (partial ? "*" : ""),
     partial,
     Revenue: m.revenue,
     ...Object.fromEntries(GROUPS.map((g) => [g.label, Math.max(0, m[g.key])])),
   })), [data]);
-  const ratios = useMemo(() => (data?.months ?? []).map((m) => ({
-    label: monthLabel(m.month),
+  const ratios = useMemo(() => soFarRows((data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
+    label: monthLabel(m.month) + (partial ? "*" : ""),
+    partial,
     labor: m.laborPct == null ? null : Math.round(m.laborPct * 1000) / 10,
     cogs: m.cogsPct3 == null ? null : Math.round(m.cogsPct3 * 1000) / 10,
     marketing: m.marketingPct == null ? null : Math.round(m.marketingPct * 1000) / 10,
-  })), [data]);
+  })), ["labor", "cogs", "marketing"]), [data]);
 
   // Per-guest figures over the months with online booking counts only.
   const guest = useMemo(() => {
@@ -54,7 +54,7 @@ export default function CostsPage() {
   const processing = (data?.months ?? []).reduce((s, m) => s + m.processing, 0);
 
   return (
-    <ReportPage title="Costs" intro="Every cost in the ledger before loan interest and depreciation. Totals are whole months; the lighter last bar is this month so far. Supplies (COGS) are booked when bought, not when used, so their share is averaged over 3 months. 'Before' is the same number of months just before this range.">
+    <ReportPage title="Costs" intro="Every cost in the ledger before loan interest and depreciation. Totals are whole months; the lighter last bar and the dashed end of a line are this month so far. Supplies (COGS) are booked when bought, not when used, so their share is averaged over 3 months. 'Before' is the same number of months just before this range.">
       <Filters>
         <ChipGroup options={options} value={months} onChange={setMonths} />
       </Filters>
@@ -93,38 +93,39 @@ export default function CostsPage() {
                 </ResponsiveContainer>
                 <LegendRow items={[...GROUPS.map((g) => ({ label: g.label, color: g.color })), { label: "Revenue", color: C.ink, dashed: true }, soFarLegend(data.current.month)]} />
               </Card>
-              <Card title="Share of revenue by month" note="Labor and marketing are each month alone; supplies are a 3-month average.">
+              <Card title="Share of revenue by month" note="Labor and marketing are each month alone; supplies are a 3-month average. This month uses what has posted so far, so it can still move.">
                 <ResponsiveContainer width="100%" height={260}>
                   <LineChart data={ratios} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <CartesianGrid stroke={C.grid} vertical={false} />
                     <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} />
                     <YAxis tick={axisTick} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => `${v}%`} />
                     <Tooltip {...tooltipStyle} formatter={(v, name) => [`${v}%`, name === "labor" ? "Labor" : name === "cogs" ? "Supplies (3-month)" : "Marketing"]} />
-                    <Line dataKey="labor" stroke={C.s1} strokeWidth={2} dot={{ r: 2.5 }} />
-                    <Line dataKey="cogs" stroke={C.s3} strokeWidth={2} dot={{ r: 2.5 }} />
-                    <Line dataKey="marketing" stroke={C.s4} strokeWidth={2} dot={{ r: 2.5 }} />
+                    {soFarLine("labor", C.s1)}
+                    {soFarLine("cogs", C.s3)}
+                    {soFarLine("marketing", C.s4)}
                   </LineChart>
                 </ResponsiveContainer>
-                <LegendRow items={[{ label: "Labor", color: C.s1 }, { label: "Supplies (3-month average)", color: C.s3 }, { label: "Marketing", color: C.s4 }]} />
+                <LegendRow items={[{ label: "Labor", color: C.s1 }, { label: "Supplies (3-month average)", color: C.s3 }, { label: "Marketing", color: C.s4 }, soFarLineLegend(data.current.month)]} />
               </Card>
             </Grid2>
 
             <Card className="mb-2" title="Every cost account">
               <DataTable
-                head={["Account", "Total", "A month", "Of revenue", `${monthLabel(data.months[n - 1].month, true).split(" ")[0]}`, ...(p ? ["Before", "Change"] : [])]}
+                head={["Account", "Total", "A month", "Of revenue", `${monthLabel(data.months[n - 1].month, true).split(" ")[0]}`, `${monthLabel(data.current.month, true).split(" ")[0]} so far`, ...(p ? ["Before", "Change"] : [])]}
                 rows={data.accounts.map((a) => [
                   <span key="n">{a.name} <span className="text-neutral-400 text-xs">{a.code}</span></span>,
                   money0(a.total),
                   money0(a.avgPerMonth),
                   pct(a.pctOfRevenue, 1),
                   money0(a.lastMonth),
+                  money0(a.thisMonth),
                   ...(p ? [money0(a.prevTotal ?? 0), <Delta key="d" now={a.total} prev={a.prevTotal} invert label="" />] : []),
                 ])}
-                foot={["Total", money0(t.costs), money0(t.costs / n), pct(share(t.costs, t.revenue), 1), money0(data.months[n - 1].total), ...(p ? [money0(p.costs), <Delta key="d" now={t.costs} prev={p.costs} invert label="" />] : [])]}
+                foot={["Total", money0(t.costs), money0(t.costs / n), pct(share(t.costs, t.revenue), 1), money0(data.months[n - 1].total), money0(data.current.total), ...(p ? [money0(p.costs), <Delta key="d" now={t.costs} prev={p.costs} invert label="" />] : [])]}
               />
             </Card>
             <Fine>
-              Biggest first. Green in the change column means the account went down. Below EBITDA and not counted above: {money0(data.belowEbitda.interest)} of loan interest and {money0(data.belowEbitda.depreciation)} of depreciation in this range.
+              Biggest first; the month so far is not in the total. Green in the change column means the account went down. Below EBITDA and not counted above: {money0(data.belowEbitda.interest)} of loan interest and {money0(data.belowEbitda.depreciation)} of depreciation in this range.
             </Fine>
           </>
         )}

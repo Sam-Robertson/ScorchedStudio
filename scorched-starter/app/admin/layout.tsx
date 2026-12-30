@@ -77,7 +77,7 @@ const ADMIN_SECTIONS: NavSection[] = [
     { href: "/admin/marketing", label: "Emails & texts", icon: Megaphone, also: "Marketing campaigns subscribers sms" },
     { href: "/admin/social",    label: "Social media",   icon: Share2 },
   ] },
-  { id: "money", label: "Money & reports", pages: [
+  { id: "money", label: "Reports", pages: [
     { href: "/admin/reporting",        label: "Reports",               icon: BarChart2, also: "Reporting" },
     { href: "/admin/accounting",       label: "Accounting",            icon: Landmark },
     { href: "/admin/reporting/inputs", label: "Targets", icon: PenLine, also: "Report inputs adjustments EBITDA" },

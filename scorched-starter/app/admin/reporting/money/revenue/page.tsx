@@ -9,7 +9,7 @@ import { useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   C, Card, ChipGroup, DataTable, Delta, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, SectionTitle, Tile, Tiles,
-  axisTick, dayLabel, money0, money2, moneyK, monthLabel, num, pct, soFarCells, soFarLegend, tooltipStyle, useMonthRange, useReport,
+  axisTick, dayLabel, money0, money2, moneyK, monthLabel, num, pct, soFarCells, soFarLegend, soFarLine, soFarRows, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
 import type { RevenueReport } from "@/lib/reporting/money";
 
@@ -38,19 +38,20 @@ export default function RevenuePage() {
     const bookings = guestMonths.reduce((s, m) => s + m.bookings, 0);
     return { rev, seats, bookings, perSeat: seats ? rev / seats : null, partyAvg: bookings ? seats / bookings : null };
   }, [guestMonths]);
-  // The month so far shows its guests, but no per-guest line: its ledger
-  // revenue is still waiting on payouts, so the ratio would read low.
-  const perGuestChart = [
+  // The month so far divides by the guests who have already visited, not the
+  // ones booked for later in the month (see perSeat in lib/reporting/money.ts).
+  const perGuestChart = soFarRows([
     ...guestMonths.map((m) => ({ label: monthLabel(m.month), partial: false, Guests: m.seats, "Revenue per guest": m.perSeat as number | null })),
-    ...(data && guestMonths.length ? [{ label: monthLabel(data.current.month) + "*", partial: true, Guests: data.current.seats, "Revenue per guest": null }] : []),
-  ];
+    ...(data && guestMonths.length ? [{ label: monthLabel(data.current.month) + "*", partial: true, Guests: data.current.seats, "Revenue per guest": data.current.perSeat }] : []),
+  ], ["Revenue per guest"]);
 
   const n = data?.months.length ?? 0;
   const t = data?.totals, p = data?.prevTotals ?? null;
   const sq = data?.square;
+  const weekly = (sq?.weekly ?? []).map((w) => ({ label: dayLabel(w.week), sales: w.netSales, orders: w.orders, partial: w.partial }));
 
   return (
-    <ReportPage title="Revenue" intro="Where the money comes from. Revenue is the accounting ledger; totals are whole months, and the lighter last bar is this month so far. Guests are confirmed online bookings by visit date, so per-guest figures start when online booking opened (April 2026). In-studio sales are Square, same day.">
+    <ReportPage title="Revenue" intro="Where the money comes from. Revenue is the accounting ledger; totals are whole months, and the lighter last bar and the dashed end of a line are this month so far. Guests are confirmed online bookings by visit date, so per-guest figures start when online booking opened (April 2026). In-studio sales are Square, same day.">
       <Filters>
         <ChipGroup options={options} value={months} onChange={setMonths} />
       </Filters>
@@ -80,7 +81,7 @@ export default function RevenuePage() {
                 </ResponsiveContainer>
                 <LegendRow items={[...accounts.map((a, i) => ({ label: a.name, color: ACCOUNT_COLOR[i % ACCOUNT_COLOR.length] })), ...(hasLastYear ? [{ label: "A year before", color: C.ink, dashed: true }] : []), soFarLegend(data.current.month)]} />
               </Card>
-              <Card title="Guests and revenue per guest" note="Bars are guests whose visit fell in the month (online bookings only); the line is that month's ledger revenue divided by them. Walk-ins paid at the counter raise revenue without adding guests here, so read the line for its direction more than its level.">
+              <Card title="Guests and revenue per guest" note="Bars are guests whose visit fell in the month (online bookings only); the line is that month's ledger revenue divided by them. Walk-ins paid at the counter raise revenue without adding guests here, so read the line for its direction more than its level. This month so far divides by guests who have already visited.">
                 {perGuestChart.length === 0 ? (
                   <p className="text-sm text-neutral-500">No months with online bookings in this range.</p>
                 ) : (
@@ -93,7 +94,7 @@ export default function RevenuePage() {
                         <YAxis yAxisId="r" orientation="right" tick={axisTick} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => `$${v}`} />
                         <Tooltip {...tooltipStyle} formatter={(v, name) => (name === "Guests" ? [num(Number(v)), name] : [money2(Number(v)), name])} />
                         <Bar yAxisId="g" dataKey="Guests" fill={C.s1} radius={[4, 4, 0, 0]} maxBarSize={28}>{soFarCells(perGuestChart)}</Bar>
-                        <Line yAxisId="r" dataKey="Revenue per guest" stroke={C.s2} strokeWidth={2} dot={{ r: 3 }} />
+                        {soFarLine("Revenue per guest", C.s2, "r")}
                       </ComposedChart>
                     </ResponsiveContainer>
                     <LegendRow items={[{ label: "Guests (left)", color: C.s1 }, { label: "Revenue per guest (right)", color: C.s2 }, soFarLegend(data.current.month)]} />
@@ -124,14 +125,14 @@ export default function RevenuePage() {
               <Tile label="Average order" value={sq.avgOrder == null ? "--" : money2(sq.avgOrder)} sub="before discounts and refunds" />
             </Tiles>
             <Grid2>
-              <Card title="Square sales by week" note="Whole weeks, Monday to Sunday, inside the range.">
+              <Card title="Square sales by week" note="Weeks run Monday to Sunday and go through today; the lighter last bar is this week so far. The totals above stop at the end of last month.">
                 <ResponsiveContainer width="100%" height={220}>
-                  <BarChart data={sq.weekly.map((w) => ({ label: dayLabel(w.week), sales: w.netSales, orders: w.orders }))} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <BarChart data={weekly} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <CartesianGrid stroke={C.grid} vertical={false} />
                     <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} minTickGap={16} />
                     <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={moneyK} />
                     <Tooltip {...tooltipStyle} labelFormatter={(l) => `Week of ${l}`} formatter={(v, _n, item) => [`${money0(Number(v))} · ${num((item.payload as { orders: number }).orders)} orders`, "Square sales"]} />
-                    <Bar dataKey="sales" fill={C.s1} radius={[3, 3, 0, 0]} maxBarSize={20} />
+                    <Bar dataKey="sales" fill={C.s1} radius={[3, 3, 0, 0]} maxBarSize={20}>{soFarCells(weekly)}</Bar>
                   </BarChart>
                 </ResponsiveContainer>
               </Card>

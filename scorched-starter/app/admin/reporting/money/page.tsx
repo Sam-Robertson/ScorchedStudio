@@ -11,7 +11,7 @@ import { Bar, CartesianGrid, ComposedChart, Line, LineChart, ReferenceLine, Resp
 import {
   C, Card, ChipGroup, DataTable, Delta, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, Stat, Tile, Tiles,
   SO_FAR_OPACITY,
-  axisTick, money0, moneyK, monthLabel, pct, soFarCells, soFarLegend, tooltipStyle, useMonthRange, useReport,
+  axisTick, money0, moneyK, monthLabel, pct, soFarCells, soFarLegend, soFarLine, soFarRows, soFarLineLegend, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
 import type { ProfitReport } from "@/lib/reporting/money";
 
@@ -34,14 +34,13 @@ export default function ProfitPage() {
   const { months, setMonths, options } = useMonthRange();
   const { data, error, loading } = useReport<ProfitReport>(`/api/admin/reporting/money?part=profit&months=${months}`);
 
-  // Margins stay whole months: a part month's ledger is missing payouts and
-  // payroll that have not posted yet, so its margin means little.
   const chart = useMemo(() => (data?.months ?? []).map((m) => toRow(m)), [data]);
   const sf = data?.soFar;
   const onPace = sf && sf.day > 0 ? sf.revenue / (sf.day / sf.daysInMonth) : 0;
   // The month in progress as the last bar: revenue so far, with a dashed
   // outline up to what it is on pace for.
   const chartWithNow = useMemo(() => (data ? [...chart, { ...toRow(data.current, true), pace: Math.max(0, onPace - data.current.revenue) }] : []), [data, chart, onPace]);
+  const margins = useMemo(() => soFarRows(data ? [...chart, toRow(data.current, true)] : [], ["gm3", "em"]), [data, chart]);
   const hasTargets = data?.months.some((m) => m.target?.revenue != null) || data?.current.target?.revenue != null;
   const n = data?.months.length ?? 0;
   const t = data?.totals;
@@ -49,7 +48,7 @@ export default function ProfitPage() {
   const share = (x: number, rev: number) => (rev > 0 ? x / rev : null);
 
   return (
-    <ReportPage title="Profit" intro="From the accounting ledger. Totals use whole months, so a half-finished month never drags a trend down; the lighter last bar is this month so far. Profit is EBITDA: before loan interest and depreciation. Every 'vs before' compares with the same number of months just before.">
+    <ReportPage title="Profit" intro="From the accounting ledger. Totals use whole months, so a half-finished month never drags a trend down; the lighter last bar and the dashed end of a line are this month so far. Profit is EBITDA: before loan interest and depreciation. Every 'vs before' compares with the same number of months just before.">
       <Filters>
         <ChipGroup options={options} value={months} onChange={setMonths} />
       </Filters>
@@ -96,19 +95,19 @@ export default function ProfitPage() {
                 <LegendRow items={[{ label: "Revenue", color: C.s1 }, { label: "Gross profit", color: C.s3 }, { label: "Profit (EBITDA)", color: C.s2 }, ...(hasTargets ? [{ label: "Revenue target", color: C.ink, dashed: true }] : []), soFarLegend(data.current.month), { label: "On pace for", color: C.s1, dashed: true }]} />
                 {sf && <PaceLine d={data} onPace={onPace} />}
               </Card>
-              <Card title="Margins by month" note="Gross margin is averaged over 3 months, because supplies are booked when bought and one big order swings a single month. EBITDA margin is each month alone.">
+              <Card title="Margins by month" note="Gross margin is averaged over 3 months, because supplies are booked when bought and one big order swings a single month. EBITDA margin is each month alone. This month uses what has posted so far, so it can still move.">
                 <ResponsiveContainer width="100%" height={250}>
-                  <LineChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <LineChart data={margins} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <CartesianGrid stroke={C.grid} vertical={false} />
                     <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} />
                     <YAxis tick={axisTick} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => `${v}%`} />
                     <Tooltip {...tooltipStyle} formatter={(v, name) => [`${v}%`, name === "gm3" ? "Gross margin (3-month)" : "EBITDA margin"]} />
                     <ReferenceLine y={0} stroke={C.muted} />
-                    <Line dataKey="gm3" stroke={C.s3} strokeWidth={2} dot={{ r: 2.5 }} />
-                    <Line dataKey="em" stroke={C.s2} strokeWidth={2} dot={{ r: 2.5 }} />
+                    {soFarLine("gm3", C.s3)}
+                    {soFarLine("em", C.s2)}
                   </LineChart>
                 </ResponsiveContainer>
-                <LegendRow items={[{ label: "Gross margin (3-month average)", color: C.s3 }, { label: "EBITDA margin", color: C.s2 }]} />
+                <LegendRow items={[{ label: "Gross margin (3-month average)", color: C.s3 }, { label: "EBITDA margin", color: C.s2 }, soFarLineLegend(data.current.month)]} />
               </Card>
             </Grid2>
 

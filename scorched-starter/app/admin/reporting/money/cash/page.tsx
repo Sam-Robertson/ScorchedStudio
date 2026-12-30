@@ -21,7 +21,7 @@ export default function CashPage() {
 
   const balance = useMemo(() => data ? [
     ...data.months.map((m) => ({ label: monthLabel(m.month), cash: m.endBalance })),
-    { label: "Today", cash: data.onHand },
+    { label: `${monthLabel(data.current.month)}*`, cash: data.onHand },
   ] : [], [data]);
   // Whole months, then the month in progress as a lighter last bar.
   const flows = useMemo(() => (data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
@@ -55,7 +55,7 @@ export default function CashPage() {
             </Tiles>
 
             <Grid2>
-              <Card title="Cash at each month end">
+              <Card title="Cash at each month end" note={`* ${monthLabel(data.current.month, true).split(" ")[0]} is the balance today.`}>
                 <ResponsiveContainer width="100%" height={230}>
                   <LineChart data={balance} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <CartesianGrid stroke={C.grid} vertical={false} />

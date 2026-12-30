@@ -128,7 +128,7 @@ export type RevenueReport = {
     prev: { total: number; orders: number; avgOrder: number | null; itemsPerOrder: number | null } | null;
     topItems: { name: string; revenue: number; quantity: number }[];
     byWeekday: { day: string; avgPerDay: number; days: number; total: number }[];
-    weekly: { week: string; netSales: number; orders: number }[];
+    weekly: { week: string; netSales: number; orders: number; partial: boolean }[];
   };
 };
 
@@ -155,7 +155,7 @@ export type CostsReport = {
   asOf: string;
   months: CostsMonth[];
   current: CostsMonth; // the month in progress, so far
-  accounts: { code: string; name: string; group: string; total: number; avgPerMonth: number; pctOfRevenue: number | null; lastMonth: number; prevTotal: number | null }[];
+  accounts: { code: string; name: string; group: string; total: number; avgPerMonth: number; pctOfRevenue: number | null; lastMonth: number; thisMonth: number; prevTotal: number | null }[];
   totals: { costs: number; revenue: number; labor: number; cogs: number; rent: number; marketing: number; seats: number; bookings: number };
   prevTotals: { costs: number; revenue: number; labor: number; cogs: number; rent: number; marketing: number; seats: number; bookings: number } | null;
   guestsFrom: string | null;
@@ -221,16 +221,20 @@ function monthTotals(led: Ledger, months: string[]): Totals {
 }
 
 /** Seats that sat (by visit month) and bookings made (by booking month). */
-async function bookingCounts() {
+async function bookingCounts(today: string) {
   const all = await loadBookings();
-  const seats = new Map<string, number>(), made = new Map<string, number>();
+  const seats = new Map<string, number>(), sat = new Map<string, number>(), made = new Map<string, number>();
   for (const b of all) {
     if (b.status !== "confirmed") continue;
     seats.set(b.date.slice(0, 7), (seats.get(b.date.slice(0, 7)) ?? 0) + b.party_size);
+    if (b.date <= today) sat.set(b.date.slice(0, 7), (sat.get(b.date.slice(0, 7)) ?? 0) + b.party_size);
     made.set(b.made.slice(0, 7), (made.get(b.made.slice(0, 7)) ?? 0) + 1);
   }
   return {
     seats: (m: string) => seats.get(m) ?? 0,
+    // Through today only, so the month in progress is not divided by guests
+    // who are booked but have not visited (or paid) yet.
+    sat: (m: string) => sat.get(m) ?? 0,
     made: (m: string) => made.get(m) ?? 0,
     counted: (m: string) => m >= BOOKINGS_FROM,
   };
@@ -358,7 +362,7 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
 
   const [led, counts, sales, prevSales, allSquare] = await Promise.all([
     loadLedger(req, from, today),
-    bookingCounts(),
+    bookingCounts(today),
     callRoute<Sales>(req, salesGET, `/api/admin/accounting/reports/sales?start=${salesFrom}&end=${salesTo}`),
     w.prev ? callRoute<Sales>(req, salesGET, `/api/admin/accounting/reports/sales?start=${w.prev[0]}-01&end=${addDays(salesFrom, -1)}`) : Promise.resolve(null),
     // Through today, so the month in progress has its Square sales too.
@@ -375,7 +379,7 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
     const revenue = round2(led.revenue(month));
     const byAccount: Record<string, number> = {};
     for (const code of accountNames.keys()) byAccount[code] = round2(accountSum(code, [month]));
-    const seats = counts.seats(month);
+    const seats = counts.seats(month), sat = counts.sat(month);
     const ly = lastYearOf(month);
     return {
       month,
@@ -384,7 +388,7 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
       square: round2(squareByMonth.get(month) ?? 0),
       seats,
       bookings: counts.made(month),
-      perSeat: counts.counted(month) && seats > 0 ? round2(revenue / seats) : null,
+      perSeat: counts.counted(month) && sat > 0 ? round2(revenue / sat) : null,
       revenueLastYear: ly >= FIRST_MONTH && led.byMonth.has(ly) ? round2(led.revenue(ly)) : null,
     };
   };
@@ -398,7 +402,7 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
 
   // Square, in the window: weekday averages per trading day (a sum would
   // favour whichever weekday the range happens to hold more of).
-  const orderDays = new Map(sales.dailyOrderStats.map((d) => [d.date, d]));
+  const orderDays = new Map(allSquare.dailyOrderStats.map((d) => [d.date, d]));
   const dow = DOW.map((day) => ({ day, total: 0, days: 0 }));
   for (const d of sales.daily) {
     if (!orderDays.get(d.date)?.orders) continue;
@@ -407,7 +411,7 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
     dow[i].days += 1;
   }
   const weekly = new Map<string, { netSales: number; orders: number }>();
-  for (const d of sales.daily) {
+  for (const d of allSquare.daily) {
     const dt = new Date(d.date + "T12:00:00Z");
     const monday = addDays(d.date, -((dt.getUTCDay() + 6) % 7));
     const row = weekly.get(monday) ?? { netSales: 0, orders: 0 };
@@ -447,9 +451,9 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
       } : null,
       topItems: sales.topItems.slice(0, 12),
       byWeekday: dow.map((d) => ({ day: d.day, days: d.days, total: round2(d.total), avgPerDay: d.days ? round2(d.total / d.days) : 0 })),
-      // Whole Monday-to-Sunday weeks only, so the range edges do not show
-      // a part week as a slump.
-      weekly: [...weekly].filter(([week]) => week >= salesFrom && addDays(week, 6) <= salesTo).sort(([a], [b]) => a.localeCompare(b)).map(([week, v]) => ({ week, netSales: round2(v.netSales), orders: v.orders })),
+      // Monday-to-Sunday weeks from the start of the range through today; the
+      // week in progress is flagged so the chart can draw it lighter.
+      weekly: [...weekly].filter(([week]) => week >= salesFrom).sort(([a], [b]) => a.localeCompare(b)).map(([week, v]) => ({ week, netSales: round2(v.netSales), orders: v.orders, partial: addDays(week, 6) >= today })),
     },
   };
 }
@@ -469,7 +473,7 @@ export async function buildCostsReport(req: NextRequest, monthCount: number): Pr
   const w = windowFor(monthCount, today);
   const first = (w.prev ?? w.months)[0] ?? prevMonth(today.slice(0, 7));
   const from = monthsEnding(first, 3)[0];
-  const [led, counts] = await Promise.all([loadLedger(req, from, today), bookingCounts()]);
+  const [led, counts] = await Promise.all([loadLedger(req, from, today), bookingCounts(today)]);
 
   const costLines = led.lines.filter((l) => (l.type === "cogs" || l.type === "expense") && l.code !== DEPRECIATION && l.code !== INTEREST);
   const sumWhere = (months: string[], pick: (code: string, type: string) => boolean) =>
@@ -514,9 +518,10 @@ export async function buildCostsReport(req: NextRequest, monthCount: number): Pr
       avgPerMonth: round2(w.months.length ? total / w.months.length : 0),
       pctOfRevenue: ratio(total, windowRevenue),
       lastMonth: round2(sumWhere([lastMonth], (c) => c === code)),
+      thisMonth: round2(sumWhere([today.slice(0, 7)], (c) => c === code)),
       prevTotal: w.prev ? round2(sumWhere(w.prev, (c) => c === code)) : null,
     };
-  }).filter((a) => Math.abs(a.total) >= 1 || Math.abs(a.prevTotal ?? 0) >= 1).sort((a, b) => b.total - a.total);
+  }).filter((a) => Math.abs(a.total) >= 1 || Math.abs(a.thisMonth) >= 1 || Math.abs(a.prevTotal ?? 0) >= 1).sort((a, b) => b.total - a.total);
 
   const totalsOf = (ms: string[]) => ({
     costs: round2(sumWhere(ms, () => true)),

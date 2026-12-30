@@ -5,7 +5,7 @@
 // them; chart colours come from the --rep-* variables in that file.
 
 import { useEffect, useState } from "react";
-import { Cell } from "recharts";
+import { Cell, Line } from "recharts";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { vulfMono } from "@/app/fonts";
@@ -361,6 +361,39 @@ export function soFarCells(rows: { partial?: boolean }[]) {
 }
 /** Legend swatch for the lighter so-far bar. */
 export const soFarLegend = (month: string, color: string = C.s1) => ({ label: `* ${monthLabel(month, true).split(" ")[0]} so far`, color: `color-mix(in srgb, ${color} 40%, transparent)` });
+
+/**
+ * The line-chart version: solid through the last whole month, then dashed to
+ * a hollow dot for the month in progress. Rows need `partial` on the last one
+ * and to pass through soFarRows with the same keys. Returns an array of
+ * <Line>s; only the invisible carrier line feeds the tooltip.
+ */
+export function soFarRows<T extends { partial?: boolean }>(rows: T[], keys: (keyof T & string)[]) {
+  return rows.map((r, i) => ({
+    ...r,
+    ...Object.fromEntries(keys.flatMap((k) => [
+      [`${k}__whole`, r.partial ? null : r[k]],
+      [`${k}__now`, r.partial || rows[i + 1]?.partial ? r[k] : null],
+    ])),
+  }));
+}
+export function soFarLine(key: string, color: string, yAxisId?: string) {
+  const axis = yAxisId ? { yAxisId } : {};
+  return [
+    <Line key={`${key}-whole`} {...axis} dataKey={`${key}__whole`} stroke={color} strokeWidth={2} dot={false} activeDot={false} tooltipType="none" />,
+    <Line key={`${key}-now`} {...axis} dataKey={`${key}__now`} stroke={color} strokeWidth={2} strokeDasharray="4 3" dot={false} activeDot={false} tooltipType="none" isAnimationActive={false} />,
+    <Line
+      key={key} {...axis} dataKey={key} stroke={color} strokeOpacity={0} strokeWidth={2} activeDot={{ strokeOpacity: 1 }}
+      dot={(p: { cx?: number; cy?: number; index?: number; value?: unknown; payload?: { partial?: boolean } }) => (
+        p.cx == null || p.cy == null || p.value == null
+          ? <g key={p.index} />
+          : <circle key={p.index} cx={p.cx} cy={p.cy} r={p.payload?.partial ? 3.5 : 2.5} fill={p.payload?.partial ? C.surface : color} stroke={color} strokeWidth={2} />
+      )}
+    />,
+  ];
+}
+/** Legend entry for the dashed so-far stretch of a line. */
+export const soFarLineLegend = (month: string) => ({ label: `* ${monthLabel(month, true).split(" ")[0]} so far`, color: C.muted, dashed: true });
 
 /** A small ratio tile row cell: label, value, and a line under it. */
 export function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
