@@ -1,6 +1,7 @@
 // app/api/admin/reporting/money/route.ts
-// The Money section (lib/reporting/money.ts). Admin only.
-//   ?part=profit|revenue|costs|cash  which page (default profit)
+// The Financials section (lib/reporting/money.ts). Admin only.
+//   ?part=profit|revenue|costs|cash  which report (default profit; cash is the
+//                                  cash cards on the Profit page)
 //   ?months=1..24                    whole months ending last month
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/admin-session";
@@ -17,6 +18,6 @@ export async function GET(req: NextRequest) {
     return Response.json(await buildMoneyReport(req, part, months));
   } catch (e) {
     console.error("REPORT_MONEY_ERROR", part, e);
-    return Response.json({ error: "Could not build the money report" }, { status: 500 });
+    return Response.json({ error: "Could not build the financial report" }, { status: 500 });
   }
 }

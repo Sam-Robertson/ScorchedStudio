@@ -1,19 +1,20 @@
 "use client";
 
-// Money > Profit: is the studio making money, is this month on track, what
+// Financials > Profit & cash: is the studio making money, is this month on track, what
 // revenue covers costs, and the month-by-month P&L. Tiles and totals are
 // whole ledger months; the month in progress is the lighter last bar.
-// Data from /api/admin/reporting/money?part=profit (lib/reporting/money.ts).
+// Data from /api/admin/reporting/money?part=profit, and ?part=cash for the two
+// cash cards (lib/reporting/money.ts).
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Bar, CartesianGrid, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   C, Card, ChipGroup, DataTable, Delta, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, Stat, Tile, Tiles,
   SO_FAR_OPACITY,
   axisTick, money0, moneyK, monthLabel, pct, soFarCells, soFarLegend, soFarLine, soFarRows, soFarLineLegend, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
-import type { ProfitReport } from "@/lib/reporting/money";
+import type { CashReport, ProfitReport } from "@/lib/reporting/money";
 
 const negCls = (n: number) => (n < 0 ? "text-red-600" : "");
 // Dollars out of every $100 of revenue.
@@ -48,7 +49,7 @@ export default function ProfitPage() {
   const share = (x: number, rev: number) => (rev > 0 ? x / rev : null);
 
   return (
-    <ReportPage title="Profit" intro="From the accounting ledger. Totals use whole months, so a half-finished month never drags a trend down; the lighter last bar and the dashed end of a line are this month so far. Profit is EBITDA: before loan interest and depreciation. Every 'vs before' compares with the same number of months just before.">
+    <ReportPage title="Profit & cash" intro="From the accounting ledger. Totals use whole months, so a half-finished month never drags a trend down; the lighter last bar and the dashed end of a line are this month so far. Profit is EBITDA: before loan interest and depreciation. Every 'vs before' compares with the same number of months just before.">
       <Filters>
         <ChipGroup options={options} value={months} onChange={setMonths} />
       </Filters>
@@ -111,6 +112,8 @@ export default function ProfitPage() {
               </Card>
             </Grid2>
 
+            <CashCards months={months} />
+
             <Card className="mb-6" title="Out of every $100 of revenue" note={p ? "The last column is the same share in the months just before, in dollars per $100." : undefined}>
               <DataTable
                 head={["", "Per $100", "Total", ...(p ? ["Before"] : [])]}
@@ -163,6 +166,63 @@ export default function ProfitPage() {
       </ReportBody>
     </ReportPage>
   );
+}
+
+// Cash: what is in the bank and what is owed. Loads on its own because it
+// reads a balance sheet per month, which is slower than the P&L. The old Cash
+// page and the This week tile link here as #cash.
+function CashCards({ months }: { months: number }) {
+  const { data, error } = useReport<CashReport>(`/api/admin/reporting/money?part=cash&months=${months}`);
+  const ref = useRef<HTMLDivElement>(null);
+  const jumped = useRef(false);
+  useEffect(() => {
+    if (jumped.current || window.location.hash !== "#cash" || (!data && !error)) return;
+    jumped.current = true;
+    ref.current?.scrollIntoView({ block: "start" });
+  }, [data, error]);
+  const chart = data ? soFarRows([
+    ...data.months.map((m) => ({ label: monthLabel(m.month), partial: false, cash: m.endBalance })),
+    { label: monthLabel(data.current.month) + "*", partial: true, cash: data.current.endBalance },
+  ], ["cash"]) : [];
+  const owed = data?.owed.reduce((s, a) => s + a.balance, 0) ?? 0;
+  return (
+    <div ref={ref} id="cash" className="scroll-mt-20">
+      <Grid2>
+        <Card title="Cash in the bank" note={data ? `Balance at each month end; * is today. ${runway(data)}` : undefined}>
+          {error ? <p className="text-sm text-red-600">{error}</p> : !data ? <p className="text-sm text-neutral-500">Loading…</p> : (
+            <>
+              <p className="text-2xl font-bold tabular-nums text-neutral-900 mb-3">{money0(data.onHand)}</p>
+              <ResponsiveContainer width="100%" height={190}>
+                <LineChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <CartesianGrid stroke={C.grid} vertical={false} />
+                  <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} />
+                  <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={moneyK} />
+                  <Tooltip {...tooltipStyle} formatter={(v) => [money0(Number(v)), "Cash"]} />
+                  {soFarLine("cash", C.s1)}
+                </LineChart>
+              </ResponsiveContainer>
+            </>
+          )}
+        </Card>
+        <Card title="What the studio owes" note={<>Month-by-month cash flow is on <Link href="/admin/reporting/accountant" className="text-[#884A20] hover:underline">For the accountant</Link>.</>}>
+          {error ? <p className="text-sm text-red-600">{error}</p> : !data ? <p className="text-sm text-neutral-500">Loading…</p> : (
+            <>
+              <p className="text-2xl font-bold tabular-nums text-neutral-900 mb-3">{money0(owed)}</p>
+              <DataTable head={["Owed", "Balance"]} rows={data.owed.map((a) => [/Deferred Revenue/i.test(a.name) ? "Gift cards sold, not yet used" : a.name, money0(a.balance)])} />
+            </>
+          )}
+        </Card>
+      </Grid2>
+    </div>
+  );
+}
+
+function runway(d: CashReport): string {
+  const last = d.lastMonth ? `Running the studio ${d.lastMonth.operating >= 0 ? "added" : "used"} ${money0(Math.abs(d.lastMonth.operating))} in ${monthLabel(d.lastMonth.month, true).split(" ")[0]}` : "";
+  if (d.avg3 == null) return last && `${last}.`;
+  const avg = `${d.avg3 >= 0 ? "added" : "used"} ${money0(Math.abs(d.avg3))} a month over the last 3`;
+  const lasts = d.avg3 < 0 ? ` At that pace today's cash lasts about ${Math.floor(d.onHand / -d.avg3)} months, before loan payments.` : "";
+  return `${last ? `${last}, and` : "Running the studio"} ${avg}.${lasts}`;
 }
 
 // One line under the chart for the month in progress: where it stands

@@ -34,7 +34,7 @@ From `scorched-starter/`, with `ADMIN_PASSWORD` in `.env`:
    - `tone`: good, bad, warn, neutral. `tab`: home, pl, monthly, costs, cash,
      bookings, marketing, website, sales, plan, normalized. These ids predate the
      current pages and are kept because the routine and the API use them; the
-     page maps them (pl, monthly, costs, cash, sales, plan go to Money; normalized
+     page maps them (pl, monthly, costs, cash, sales, plan go to Financials; normalized
      to For the accountant).
    - Always one on bookings, and one on the website when `facts.web` is present.
      `seats.next7` is booked so far, not a drop. Carry forward an open `act` item with

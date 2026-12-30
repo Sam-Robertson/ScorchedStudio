@@ -390,7 +390,7 @@ export default function AdminReportInputsPage() {
         <p className="eyebrow text-brand">Admin</p>
         <h1 className="h2 font-bold">Targets</h1>
         <p className="text-sm text-neutral-500 mt-2 max-w-xl">
-          Monthly targets show in Reports, under This week and Money. EBITDA adjustments show under For the accountant.
+          Monthly targets show in Reports, under This week and Financials. EBITDA adjustments show under For the accountant.
         </p>
       </div>
       <div className="space-y-6">

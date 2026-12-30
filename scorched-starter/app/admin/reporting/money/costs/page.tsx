@@ -1,135 +1,213 @@
 "use client";
 
-// Money > Costs: where the money goes, account by account, as a share of
-// revenue and per guest, and what has grown against the months before.
+// Financials > Costs: one month at a time. What it cost against what came in,
+// where it went, and whether each cost is usual. Picking a cost opens its
+// accounts and points the chart at it; clicking the chart picks the month.
+// "Usual" is the average of the 3 whole months before the one shown.
 // Data from /api/admin/reporting/money?part=costs (lib/reporting/money.ts).
 
-import { useMemo } from "react";
-import { Bar, CartesianGrid, ComposedChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useMemo, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Bar, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  C, Card, ChipGroup, DataTable, Delta, Fine, Filters, Grid2, LegendRow, ReportBody, ReportPage, Stat, Tile, Tiles,
-  axisTick, money0, money2, moneyK, monthLabel, pct, soFarCells, soFarLegend, soFarLine, soFarLineLegend, soFarRows, tooltipStyle, useMonthRange, useReport,
+  C, Card, Chip, ChipGroup, Filters, LegendRow, ReportBody, ReportPage,
+  axisTick, money0, moneyK, monthLabel, pct, tooltipStyle, useMonthRange, useReport,
 } from "@/components/admin/reporting/ui";
-import type { CostsReport } from "@/lib/reporting/money";
+import type { CostGroup, CostsReport } from "@/lib/reporting/money";
 
-const GROUPS = [
-  { key: "labor", label: "Labor", color: C.s1 },
-  { key: "rent", label: "Rent", color: C.s2 },
-  { key: "cogs", label: "Supplies used (COGS)", color: C.s3 },
-  { key: "marketing", label: "Marketing", color: C.s4 },
-  { key: "processing", label: "Card fees", color: C.s5 },
-  { key: "other", label: "Everything else", color: C.muted },
-] as const;
+const GROUPS: { key: CostGroup; label: string; note?: string }[] = [
+  { key: "labor", label: "Labor" },
+  { key: "rent", label: "Rent" },
+  { key: "cogs", label: "Cost of goods", note: "Booked when bought, not when used, so one big order lands in a single month." },
+  { key: "supplies", label: "Supplies" },
+  { key: "marketing", label: "Marketing" },
+  { key: "processing", label: "Card fees" },
+  { key: "other", label: "Everything else" },
+];
+
+type Selected = CostGroup | "all";
+type Account = CostsReport["accounts"][number];
+const monthName = (m: string) => monthLabel(m, true).split(" ")[0];
+const sumMonth = (accounts: Account[], m: string) => accounts.reduce((s, a) => s + (a.byMonth[m] ?? 0), 0);
+
+// Worth pointing out: at least $100 and a quarter away from usual.
+const isUnusual = (now: number, usual: number) => Math.abs(now - usual) >= 100 && Math.abs(now - usual) >= Math.abs(usual) * 0.25;
 
 export default function CostsPage() {
-  const { months, setMonths, options } = useMonthRange();
-  const { data, error, loading } = useReport<CostsReport>(`/api/admin/reporting/money?part=costs&months=${months}`);
+  const { months: range, setMonths: setRange, options } = useMonthRange();
+  const { data, error, loading } = useReport<CostsReport>(`/api/admin/reporting/money?part=costs&months=${range}`);
+  const [pickedMonth, setPickedMonth] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Selected>("all");
+  const [asShare, setAsShare] = useState(false);
 
-  // Whole months, then the month in progress: a lighter last bar, and a
-  // dashed last stretch on the share-of-revenue lines.
-  const stacked = useMemo(() => (data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
-    label: monthLabel(m.month) + (partial ? "*" : ""),
-    partial,
-    Revenue: m.revenue,
-    ...Object.fromEntries(GROUPS.map((g) => [g.label, Math.max(0, m[g.key])])),
-  })), [data]);
-  const ratios = useMemo(() => soFarRows((data ? [...data.months.map((m) => ({ m, partial: false })), { m: data.current, partial: true }] : []).map(({ m, partial }) => ({
-    label: monthLabel(m.month) + (partial ? "*" : ""),
-    partial,
-    labor: m.laborPct == null ? null : Math.round(m.laborPct * 1000) / 10,
-    cogs: m.cogsPct3 == null ? null : Math.round(m.cogsPct3 * 1000) / 10,
-    marketing: m.marketingPct == null ? null : Math.round(m.marketingPct * 1000) / 10,
-  })), ["labor", "cogs", "marketing"]), [data]);
+  const month = data ? (pickedMonth && data.months.includes(pickedMonth) ? pickedMonth : data.current) : "";
+  const partial = !!data && month === data.current;
 
-  // Per-guest figures over the months with online booking counts only.
-  const guest = useMemo(() => {
-    const ms = (data?.months ?? []).filter((m) => data?.guestsFrom && m.month >= data.guestsFrom);
-    const s = (k: "labor" | "marketing" | "seats" | "bookings" | "total") => ms.reduce((a, m) => a + m[k], 0);
-    return { n: ms.length, laborPerSeat: s("seats") ? s("labor") / s("seats") : null, costPerSeat: s("seats") ? s("total") / s("seats") : null, mktPerBooking: s("bookings") ? s("marketing") / s("bookings") : null };
-  }, [data]);
+  const view = useMemo(() => {
+    if (!data) return null;
+    const before = data.history.slice(0, data.history.indexOf(month)).slice(-3);
+    const usualOf = (accounts: Account[]) => (before.length ? before.reduce((s, m) => s + sumMonth(accounts, m), 0) / before.length : null);
+    const groups = GROUPS.map((g) => {
+      const accounts = data.accounts.filter((a) => a.group === g.key);
+      return {
+        ...g,
+        now: sumMonth(accounts, month),
+        usual: usualOf(accounts),
+        accounts: accounts
+          .map((a) => ({ code: a.code, name: a.name, now: a.byMonth[month] ?? 0, usual: usualOf([a]) }))
+          .filter((a) => Math.abs(a.now) >= 1 || Math.abs(a.usual ?? 0) >= 1)
+          .sort((a, b) => b.now - a.now),
+      };
+    }).sort((a, b) => Number(a.key === "other") - Number(b.key === "other") || b.now - a.now);
+    // Under-usual only means something once the month has finished.
+    const unusual = groups.flatMap((g) => g.accounts)
+      .flatMap((a) => (a.usual != null && isUnusual(a.now, a.usual) && (a.now > a.usual || !partial) ? [{ ...a, usual: a.usual }] : []))
+      .sort((a, b) => Math.abs(b.now - b.usual) - Math.abs(a.now - a.usual))
+      .slice(0, 3);
+    return { groups, unusual, total: sumMonth(data.accounts, month), usual: usualOf(data.accounts), revenue: data.revenue[month] ?? 0 };
+  }, [data, month, partial]);
 
-  const n = data?.months.length ?? 0;
-  const t = data?.totals, p = data?.prevTotals ?? null;
-  const share = (x: number, rev: number) => (rev > 0 ? x / rev : null);
-  const processing = (data?.months ?? []).reduce((s, m) => s + m.processing, 0);
+  const chart = useMemo(() => {
+    if (!data) return [];
+    const accounts = selected === "all" ? data.accounts : data.accounts.filter((a) => a.group === selected);
+    return data.months.map((m) => {
+      const cost = sumMonth(accounts, m), revenue = data.revenue[m] ?? 0;
+      return { month: m, label: monthLabel(m) + (m === data.current ? "*" : ""), Cost: asShare ? (revenue > 0 ? Math.round((cost / revenue) * 1000) / 10 : null) : cost, Revenue: revenue };
+    });
+  }, [data, selected, asShare]);
+
+  const at = data?.months.indexOf(month) ?? 0;
+  const group = GROUPS.find((g) => g.key === selected);
+  const showRevenue = selected === "all" && !asShare;
+  const left = view ? Math.round(view.revenue) - Math.round(view.total) : 0;
+  const max = Math.max(1, ...(view?.groups ?? []).flatMap((g) => [g.now, g.usual ?? 0]));
 
   return (
-    <ReportPage title="Costs" intro="Every cost in the ledger before loan interest and depreciation. Totals are whole months; the lighter last bar and the dashed end of a line are this month so far. Supplies (COGS) are booked when bought, not when used, so their share is averaged over 3 months. 'Before' is the same number of months just before this range.">
-      <Filters>
-        <ChipGroup options={options} value={months} onChange={setMonths} />
-      </Filters>
+    <ReportPage title="Costs" intro="What each month cost, where it went, and what was out of the ordinary. Loan interest and depreciation are left out.">
       <ReportBody loading={loading} error={error} ready={!!data}>
-        {data && t && n > 0 && (
+        {data && view && (
           <>
-            <Tiles>
-              <Tile label={`Costs, ${n} months`} value={money0(t.costs)} sub={<>{money0(t.costs / n)} a month · <Delta now={t.costs} prev={p?.costs ?? null} invert label="vs before" /></>} />
-              <Tile label="Labor, share of revenue" value={pct(share(t.labor, t.revenue))} sub={<>{money0(t.labor / n)} a month · <Delta now={share(t.labor, t.revenue) ?? 0} prev={p ? share(p.labor, p.revenue) : null} format="points" invert label="vs before" /></>} />
-              <Tile label="Supplies, share of revenue" value={pct(share(t.cogs, t.revenue))} sub={<>{money0(t.cogs / n)} a month · <Delta now={share(t.cogs, t.revenue) ?? 0} prev={p ? share(p.cogs, p.revenue) : null} format="points" invert label="vs before" /></>} />
-              <Tile label="Costs vs revenue" value={pct(share(t.costs, t.revenue))} tone={t.costs > t.revenue ? "bad" : "good"} sub={t.costs > t.revenue ? `${money0(t.costs - t.revenue)} more went out than came in` : `${money0(t.revenue - t.costs)} left over`} />
-            </Tiles>
-
-            <Card className="mb-6" title="Per guest and per booking" note={guest.n ? `Over the ${guest.n} month${guest.n === 1 ? "" : "s"} in this range with online booking counts (from April 2026). Guests are online bookings by visit date; walk-ins are not counted, so these run a little high.` : "Online booking opened in April 2026; pick a range that reaches it."}>
-              <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-                <Stat label="Cost per guest" value={guest.costPerSeat == null ? "--" : money2(guest.costPerSeat)} sub="everything above, per online guest" />
-                <Stat label="Labor per guest" value={guest.laborPerSeat == null ? "--" : money2(guest.laborPerSeat)} sub="wages and payroll taxes" />
-                <Stat label="Marketing per booking" value={guest.mktPerBooking == null ? "--" : money2(guest.mktPerBooking)} sub="all marketing spend, every booking" />
-                <Stat label="Card fees" value={pct(share(processing, t.revenue), 1)} sub={`of revenue, ${money0(processing)} in all`} />
+            <Card className="mb-6">
+              <div className="flex items-center gap-1 -ml-2 mb-2">
+                <StepButton label="Month before" disabled={at <= 0} onClick={() => setPickedMonth(data.months[at - 1])}><ChevronLeft className="w-4 h-4" /></StepButton>
+                <h2 className="font-semibold text-neutral-900 min-w-36 text-center" aria-live="polite">{monthLabel(month, true)}</h2>
+                <StepButton label="Month after" disabled={at >= data.months.length - 1} onClick={() => setPickedMonth(data.months[at + 1])}><ChevronRight className="w-4 h-4" /></StepButton>
+              </div>
+              <div className="grid gap-6 md:grid-cols-2">
+                <div>
+                  <p className="text-4xl font-bold tabular-nums text-neutral-900">{money0(view.total)}</p>
+                  <p className="text-sm text-neutral-600 mt-2">
+                    {partial ? "spent so far" : "spent"}, against {money0(view.revenue)} of revenue.{" "}
+                    <span className={`font-semibold ${left >= 0 ? "text-green-700" : "text-red-600"}`}>{left >= 0 ? `${money0(left)} left over` : `${money0(-left)} short`}</span>
+                  </p>
+                  {view.usual != null && <p className="text-sm text-neutral-500 mt-1">A usual month costs {money0(view.usual)}.</p>}
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-neutral-900 mb-2">Out of the ordinary</p>
+                  {view.usual == null ? <p className="text-sm text-neutral-500">No earlier months to compare with.</p>
+                    : view.unusual.length === 0 ? <p className="text-sm text-neutral-500">{partial ? "Nothing is running above usual." : "Every cost was close to usual."}</p>
+                    : (
+                      <ul className="space-y-1.5 text-sm">
+                        {view.unusual.map((a) => (
+                          <li key={a.code} className="flex justify-between gap-4">
+                            <span className="text-neutral-800">{a.name}</span>
+                            <span className="tabular-nums text-right"><Against now={a.now} usual={a.usual} partial={partial} /></span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                </div>
               </div>
             </Card>
 
-            <Grid2>
-              <Card title="Costs by month, against revenue">
-                <ResponsiveContainer width="100%" height={260}>
-                  <ComposedChart data={stacked} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <div className="grid gap-4 lg:grid-cols-2 items-start">
+              <Card title={`Where it went in ${monthName(month)}`} note="Usual is the average of the 3 months before; the mark on each bar shows it. Pick a cost to see what is in it and its history.">
+                <ul>
+                  {view.groups.map((g) => {
+                    const open = selected === g.key;
+                    return (
+                      <li key={g.key} className="border-t border-black/5 first:border-t-0">
+                        <button type="button" aria-expanded={open} onClick={() => setSelected(open ? "all" : g.key)} className="group w-full text-left py-3">
+                          <span className="flex items-baseline justify-between gap-3 text-sm">
+                            <span className={`inline-flex items-center gap-1.5 text-neutral-900 group-hover:underline ${open ? "font-semibold" : ""}`}>
+                              {g.label}
+                              <ChevronDown className={`w-3.5 h-3.5 text-neutral-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+                            </span>
+                            <span className="font-semibold tabular-nums text-neutral-900">{money0(g.now)}</span>
+                          </span>
+                          <span className="relative block h-2 rounded-full bg-neutral-100 my-2">
+                            <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(Math.max(0, g.now) / max) * 100}%`, background: C.s1 }} />
+                            {g.usual != null && g.usual > 0 && <span className="absolute -inset-y-0.5 w-0.5" style={{ left: `calc(${(g.usual / max) * 100}% - 2px)`, background: C.ink }} />}
+                          </span>
+                          <span className="flex justify-between gap-3 text-xs text-neutral-500 tabular-nums">
+                            <span>{view.revenue > 0 ? `${pct(g.now / view.revenue)} of revenue` : ""}</span>
+                            {g.usual != null && <Against now={g.now} usual={g.usual} partial={partial} />}
+                          </span>
+                        </button>
+                        {open && (
+                          <div className="pb-3 pl-4">
+                            {g.note && <p className="text-xs text-neutral-500 mb-2">{g.note}</p>}
+                            {g.accounts.length === 0 && <p className="text-xs text-neutral-500">Nothing in this month.</p>}
+                            {g.accounts.map((a) => (
+                              <p key={a.code} className="flex justify-between gap-3 text-sm py-1 text-neutral-700">
+                                <span>{a.name}</span>
+                                <span className="tabular-nums text-right whitespace-nowrap">
+                                  {money0(a.now)}{a.usual != null && <span className="text-xs text-neutral-500 inline-block min-w-24">usually {money0(a.usual)}</span>}
+                                </span>
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Card>
+
+              <Card
+                // Clicking a bar focuses its svg group; the month buttons above are the keyboard way in.
+                className="lg:sticky lg:top-6 [&_g:focus]:outline-none"
+                title={`${group?.label ?? "All costs"} by month`}
+                action={<div className="flex gap-1.5"><Chip active={!asShare} onClick={() => setAsShare(false)}>Dollars</Chip><Chip active={asShare} onClick={() => setAsShare(true)}>% of revenue</Chip></div>}
+                note={`Click a month to see it. * ${monthName(data.current)} is what has posted so far.`}
+              >
+                <Filters><ChipGroup options={options} value={range} onChange={setRange} /></Filters>
+                <ResponsiveContainer width="100%" height={280}>
+                  <ComposedChart accessibilityLayer={false} data={chart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} style={{ cursor: "pointer" }}
+                    onClick={(s) => { const row = s.activeTooltipIndex == null ? undefined : chart[Number(s.activeTooltipIndex)]; if (row) setPickedMonth(row.month); }}>
                     <CartesianGrid stroke={C.grid} vertical={false} />
                     <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} />
-                    <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={moneyK} />
-                    <Tooltip {...tooltipStyle} formatter={(v) => money0(Number(v))} />
-                    {GROUPS.map((g, i) => (
-                      <Bar key={g.key} dataKey={g.label} stackId="c" fill={g.color} stroke={C.surface} strokeWidth={1} maxBarSize={32} radius={i === GROUPS.length - 1 ? [4, 4, 0, 0] : undefined}>{soFarCells(stacked)}</Bar>
-                    ))}
-                    <Line dataKey="Revenue" stroke={C.ink} strokeDasharray="4 3" strokeWidth={2} dot={{ r: 3 }} />
+                    <YAxis tick={axisTick} axisLine={false} tickLine={false} width={48} tickFormatter={asShare ? (v) => `${v}%` : moneyK} />
+                    <Tooltip {...tooltipStyle} formatter={(v, name) => [asShare ? `${v}%` : money0(Number(v)), name === "Cost" ? group?.label ?? "All costs" : name]} />
+                    <Bar dataKey="Cost" fill={C.s1} radius={[4, 4, 0, 0]} maxBarSize={36}>
+                      {chart.map((r) => <Cell key={r.month} fillOpacity={r.month === month ? 1 : 0.4} />)}
+                    </Bar>
+                    {showRevenue && <Line dataKey="Revenue" stroke={C.ink} strokeDasharray="4 3" strokeWidth={2} dot={{ r: 3 }} />}
                   </ComposedChart>
                 </ResponsiveContainer>
-                <LegendRow items={[...GROUPS.map((g) => ({ label: g.label, color: g.color })), { label: "Revenue", color: C.ink, dashed: true }, soFarLegend(data.current.month)]} />
+                {showRevenue && <LegendRow items={[{ label: "Costs", color: C.s1 }, { label: "Revenue", color: C.ink, dashed: true }]} />}
               </Card>
-              <Card title="Share of revenue by month" note="Labor and marketing are each month alone; supplies are a 3-month average. This month uses what has posted so far, so it can still move.">
-                <ResponsiveContainer width="100%" height={260}>
-                  <LineChart data={ratios} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                    <CartesianGrid stroke={C.grid} vertical={false} />
-                    <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} />
-                    <YAxis tick={axisTick} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => `${v}%`} />
-                    <Tooltip {...tooltipStyle} formatter={(v, name) => [`${v}%`, name === "labor" ? "Labor" : name === "cogs" ? "Supplies (3-month)" : "Marketing"]} />
-                    {soFarLine("labor", C.s1)}
-                    {soFarLine("cogs", C.s3)}
-                    {soFarLine("marketing", C.s4)}
-                  </LineChart>
-                </ResponsiveContainer>
-                <LegendRow items={[{ label: "Labor", color: C.s1 }, { label: "Supplies (3-month average)", color: C.s3 }, { label: "Marketing", color: C.s4 }, soFarLineLegend(data.current.month)]} />
-              </Card>
-            </Grid2>
-
-            <Card className="mb-2" title="Every cost account">
-              <DataTable
-                head={["Account", "Total", "A month", "Of revenue", `${monthLabel(data.months[n - 1].month, true).split(" ")[0]}`, `${monthLabel(data.current.month, true).split(" ")[0]} so far`, ...(p ? ["Before", "Change"] : [])]}
-                rows={data.accounts.map((a) => [
-                  <span key="n">{a.name} <span className="text-neutral-400 text-xs">{a.code}</span></span>,
-                  money0(a.total),
-                  money0(a.avgPerMonth),
-                  pct(a.pctOfRevenue, 1),
-                  money0(a.lastMonth),
-                  money0(a.thisMonth),
-                  ...(p ? [money0(a.prevTotal ?? 0), <Delta key="d" now={a.total} prev={a.prevTotal} invert label="" />] : []),
-                ])}
-                foot={["Total", money0(t.costs), money0(t.costs / n), pct(share(t.costs, t.revenue), 1), money0(data.months[n - 1].total), money0(data.current.total), ...(p ? [money0(p.costs), <Delta key="d" now={t.costs} prev={p.costs} invert label="" />] : [])]}
-              />
-            </Card>
-            <Fine>
-              Biggest first; the month so far is not in the total. Green in the change column means the account went down. Below EBITDA and not counted above: {money0(data.belowEbitda.interest)} of loan interest and {money0(data.belowEbitda.depreciation)} of depreciation in this range.
-            </Fine>
+            </div>
           </>
         )}
       </ReportBody>
     </ReportPage>
   );
+}
+
+function StepButton({ label, disabled, onClick, children }: { label: string; disabled: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-label={label} disabled={disabled} onClick={onClick} className="p-2 rounded-lg text-neutral-600 hover:bg-neutral-100 disabled:opacity-30 disabled:hover:bg-transparent">
+      {children}
+    </button>
+  );
+}
+
+// A cost against its usual month. A month in progress is only called out for
+// being over; being under just means it is not finished.
+function Against({ now, usual, partial }: { now: number; usual: number; partial: boolean }) {
+  const d = now - usual;
+  if (Math.abs(d) < Math.max(25, Math.abs(usual) * 0.05)) return <span className="text-neutral-500">about usual</span>;
+  if (d < 0 && partial) return <span className="text-neutral-500">usually {money0(usual)}</span>;
+  return <span className={d > 0 ? "text-red-600" : "text-green-700"}>{money0(Math.abs(d))} {d > 0 ? "over" : "under"} usual</span>;
 }

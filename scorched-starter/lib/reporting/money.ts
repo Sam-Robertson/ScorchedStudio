@@ -1,11 +1,10 @@
 // lib/reporting/money.ts (server-only)
 //
-// The Money section of /admin/reporting, four pages that each answer one
-// question:
+// The Financials section of /admin/reporting. Each part answers one question:
 //   profit   Is the studio making money, and is the month on track?
 //   revenue  Where does the money come from, and what does a guest bring in?
-//   costs    Where does it go, account by account, and what is growing?
-//   cash     How much is in the bank, where did it go, what is owed?
+//   costs    What did a month cost, where did it go, and is that usual?
+//   cash     How much is in the bank and what is owed? (cards on Profit)
 //
 // Totals, tiles and every "vs before" use whole ledger months only, so a
 // half-finished month never drags a trend down. The month in progress comes
@@ -33,6 +32,7 @@ const LABOR = new Set(["6000", "6010"]);
 const RENT = "6100";
 const MARKETING = "6200";
 const PROCESSING = "6300";
+const SUPPLIES = "6500";
 const DEPRECIATION = "7000";
 const INTEREST = "8000";
 const CASH_CODES = ["1000", "1100", "1110"];
@@ -132,48 +132,26 @@ export type RevenueReport = {
   };
 };
 
-export type CostsMonth = {
-  month: string;
-  revenue: number;
-  cogs: number;
-  labor: number;
-  rent: number;
-  marketing: number;
-  processing: number;
-  other: number;
-  total: number;
-  laborPct: number | null;
-  cogsPct3: number | null;
-  marketingPct: number | null;
-  seats: number;
-  laborPerSeat: number | null;
-  bookings: number;
-  marketingPerBooking: number | null;
-};
+export type CostGroup = "labor" | "rent" | "cogs" | "supplies" | "marketing" | "processing" | "other";
 
 export type CostsReport = {
   asOf: string;
-  months: CostsMonth[];
-  current: CostsMonth; // the month in progress, so far
-  accounts: { code: string; name: string; group: string; total: number; avgPerMonth: number; pctOfRevenue: number | null; lastMonth: number; thisMonth: number; prevTotal: number | null }[];
-  totals: { costs: number; revenue: number; labor: number; cogs: number; rent: number; marketing: number; seats: number; bookings: number };
-  prevTotals: { costs: number; revenue: number; labor: number; cogs: number; rent: number; marketing: number; seats: number; bookings: number } | null;
-  guestsFrom: string | null;
-  prevGuestsCounted: boolean;
-  belowEbitda: { depreciation: number; interest: number };
+  months: string[]; // the whole months in range, then the month in progress
+  history: string[]; // months plus up to 3 before them, so each has a "usual"
+  current: string; // the month in progress
+  revenue: Record<string, number>; // by month, over history
+  // Every cost account above EBITDA, by month over history.
+  accounts: { code: string; name: string; group: CostGroup; byMonth: Record<string, number> }[];
 };
-
-type CashMonth = { month: string; endBalance: number; operating: number; investing: number; financing: number; net: number };
 
 export type CashReport = {
   asOf: string;
   onHand: number;
-  accounts: { name: string; balance: number }[];
   owed: { name: string; balance: number }[];
-  months: CashMonth[];
-  current: CashMonth; // the month in progress, so far; endBalance is today's cash
+  months: { month: string; endBalance: number }[];
+  current: { month: string; endBalance: number }; // today's cash
   avg3: number | null; // operating cash flow, last 3 full months
-  lastMonth: { month: string; operating: number; net: number } | null;
+  lastMonth: { month: string; operating: number } | null;
 };
 
 export type MoneyReport = ProfitReport | RevenueReport | CostsReport | CashReport;
@@ -459,92 +437,37 @@ export async function buildRevenueReport(req: NextRequest, monthCount: number): 
 }
 
 // ── Costs ───────────────────────────────────────────────────────────────────
-function groupOf(code: string, type: string): string {
-  if (type === "cogs") return "Supplies used (COGS)";
-  if (LABOR.has(code)) return "Labor";
-  if (code === RENT) return "Rent";
-  if (code === MARKETING) return "Marketing";
-  if (code === PROCESSING) return "Card fees";
-  return "Everything else";
+function groupOf(code: string, type: string): CostGroup {
+  if (type === "cogs") return "cogs";
+  if (LABOR.has(code)) return "labor";
+  if (code === RENT) return "rent";
+  if (code === MARKETING) return "marketing";
+  if (code === PROCESSING) return "processing";
+  if (code === SUPPLIES) return "supplies";
+  return "other";
 }
 
 export async function buildCostsReport(req: NextRequest, monthCount: number): Promise<CostsReport> {
   const today = todayInDenverYmd();
-  const w = windowFor(monthCount, today);
-  const first = (w.prev ?? w.months)[0] ?? prevMonth(today.slice(0, 7));
-  const from = monthsEnding(first, 3)[0];
-  const [led, counts] = await Promise.all([loadLedger(req, from, today), bookingCounts(today)]);
+  const current = today.slice(0, 7);
+  const months = [...windowFor(monthCount, today).months, current];
+  const history = monthsEnding(current, months.length + 3).filter((m) => m >= FIRST_MONTH);
+  const led = await loadLedger(req, history[0], today);
 
-  const costLines = led.lines.filter((l) => (l.type === "cogs" || l.type === "expense") && l.code !== DEPRECIATION && l.code !== INTEREST);
-  const sumWhere = (months: string[], pick: (code: string, type: string) => boolean) =>
-    costLines.filter((l) => months.includes(l.month) && pick(l.code, l.type)).reduce((s, l) => s + l.amount, 0);
-
-  const row = (month: string): CostsMonth => {
-    const revenue = led.revenue(month);
-    const g = (name: string) => round2(sumWhere([month], (c, t) => groupOf(c, t) === name));
-    const cogs = g("Supplies used (COGS)"), labor = g("Labor"), rent = g("Rent"), marketing = g("Marketing"), processing = g("Card fees"), other = g("Everything else");
-    const roll = monthsEnding(month, 3).filter((k) => k >= FIRST_MONTH);
-    const rRev = roll.reduce((s, k) => s + led.revenue(k), 0);
-    const rCogs = sumWhere(roll, (_c, t) => t === "cogs");
-    const seats = counts.seats(month), bookings = counts.made(month);
-    return {
-      month,
-      revenue: round2(revenue),
-      cogs, labor, rent, marketing, processing, other,
-      total: round2(cogs + labor + rent + marketing + processing + other),
-      laborPct: ratio(labor, revenue),
-      cogsPct3: ratio(rCogs, rRev),
-      marketingPct: ratio(marketing, revenue),
-      seats,
-      laborPerSeat: counts.counted(month) && seats > 0 ? round2(labor / seats) : null,
-      bookings,
-      marketingPerBooking: counts.counted(month) && bookings > 0 ? round2(marketing / bookings) : null,
-    };
-  };
-  const months = w.months.map(row);
-
-  const revenueIn = (ms: string[]) => ms.reduce((s, m) => s + led.revenue(m), 0);
-  const windowRevenue = revenueIn(w.months);
-  const lastMonth = w.months[w.months.length - 1];
-  const codes = new Map<string, { name: string; type: string }>();
-  for (const l of costLines) codes.set(l.code, { name: l.name, type: l.type });
-  const accounts = [...codes].map(([code, { name, type }]) => {
-    const total = sumWhere(w.months, (c) => c === code);
-    return {
-      code,
-      name,
-      group: groupOf(code, type),
-      total: round2(total),
-      avgPerMonth: round2(w.months.length ? total / w.months.length : 0),
-      pctOfRevenue: ratio(total, windowRevenue),
-      lastMonth: round2(sumWhere([lastMonth], (c) => c === code)),
-      thisMonth: round2(sumWhere([today.slice(0, 7)], (c) => c === code)),
-      prevTotal: w.prev ? round2(sumWhere(w.prev, (c) => c === code)) : null,
-    };
-  }).filter((a) => Math.abs(a.total) >= 1 || Math.abs(a.thisMonth) >= 1 || Math.abs(a.prevTotal ?? 0) >= 1).sort((a, b) => b.total - a.total);
-
-  const totalsOf = (ms: string[]) => ({
-    costs: round2(sumWhere(ms, () => true)),
-    revenue: round2(revenueIn(ms)),
-    labor: round2(sumWhere(ms, (c) => LABOR.has(c))),
-    cogs: round2(sumWhere(ms, (_c, t) => t === "cogs")),
-    rent: round2(sumWhere(ms, (c) => c === RENT)),
-    marketing: round2(sumWhere(ms, (c) => c === MARKETING)),
-    seats: ms.reduce((s, m) => s + counts.seats(m), 0),
-    bookings: ms.reduce((s, m) => s + counts.made(m), 0),
-  });
-  const below = (code: string) => round2(led.lines.filter((l) => l.code === code && w.months.includes(l.month)).reduce((s, l) => s + l.amount, 0));
-
+  const accounts = new Map<string, CostsReport["accounts"][number]>();
+  for (const l of led.lines) {
+    if ((l.type !== "cogs" && l.type !== "expense") || l.code === DEPRECIATION || l.code === INTEREST) continue;
+    const a = accounts.get(l.code) ?? { code: l.code, name: l.name, group: groupOf(l.code, l.type), byMonth: {} };
+    a.byMonth[l.month] = round2((a.byMonth[l.month] ?? 0) + l.amount);
+    accounts.set(l.code, a);
+  }
   return {
     asOf: today,
     months,
-    current: row(today.slice(0, 7)),
-    accounts,
-    totals: totalsOf(w.months),
-    prevTotals: w.prev ? totalsOf(w.prev) : null,
-    guestsFrom: w.months.find((m) => counts.counted(m)) ?? null,
-    prevGuestsCounted: !!w.prev && w.prev.every((m) => counts.counted(m)),
-    belowEbitda: { depreciation: below(DEPRECIATION), interest: below(INTEREST) },
+    history,
+    current,
+    revenue: Object.fromEntries(history.map((m) => [m, round2(led.revenue(m))])),
+    accounts: [...accounts.values()],
   };
 }
 
@@ -567,45 +490,22 @@ export async function buildCashReport(req: NextRequest, monthCount: number): Pro
   ]);
   const cashOf = (b: BalanceRows) => round2(b.rows.filter((r) => r.type === "asset" && CASH_CODES.includes(String(r.code))).reduce((s, r) => s + Number(r.balance), 0));
 
-  const flow = new Map<string, { operating: number; investing: number; financing: number }>();
+  const operating = new Map<string, number>();
   for (const r of cashflow.rows) {
-    const k = ym(r.period_month);
-    const row = flow.get(k) ?? { operating: 0, investing: 0, financing: 0 };
-    if (r.activity === "operating" || r.activity === "investing" || r.activity === "financing") row[r.activity] += Number(r.net_change);
-    flow.set(k, row);
+    if (r.activity === "operating") operating.set(ym(r.period_month), (operating.get(ym(r.period_month)) ?? 0) + Number(r.net_change));
   }
-  const months = w.months.map((month, i) => {
-    const f = flow.get(month) ?? { operating: 0, investing: 0, financing: 0 };
-    return {
-      month,
-      endBalance: cashOf(ends[i]),
-      operating: round2(f.operating),
-      investing: round2(f.investing),
-      financing: round2(f.financing),
-      net: round2(f.operating + f.investing + f.financing),
-    };
-  });
-  const last3 = monthsEnding(lastFull, 3).map((k) => flow.get(k)?.operating).filter((x): x is number => x != null);
-  const lf = flow.get(lastFull);
-  const cf = flow.get(today.slice(0, 7)) ?? { operating: 0, investing: 0, financing: 0 };
+  const last3 = monthsEnding(lastFull, 3).map((k) => operating.get(k)).filter((x): x is number => x != null);
+  const lastOperating = operating.get(lastFull);
 
   const bal = balance.rows;
   return {
     asOf: today,
     onHand: cashOf(balance),
-    accounts: bal.filter((r) => r.type === "asset" && CASH_CODES.includes(String(r.code))).map((r) => ({ name: r.name, balance: round2(Number(r.balance)) })),
     owed: bal.filter((r) => r.type === "liability" && Math.abs(Number(r.balance)) >= 1).map((r) => ({ name: r.name, balance: round2(Number(r.balance)) })).sort((a, b) => b.balance - a.balance),
-    months,
-    current: {
-      month: today.slice(0, 7),
-      endBalance: cashOf(balance),
-      operating: round2(cf.operating),
-      investing: round2(cf.investing),
-      financing: round2(cf.financing),
-      net: round2(cf.operating + cf.investing + cf.financing),
-    },
+    months: w.months.map((month, i) => ({ month, endBalance: cashOf(ends[i]) })),
+    current: { month: today.slice(0, 7), endBalance: cashOf(balance) },
     avg3: last3.length ? round2(last3.reduce((a, b) => a + b, 0) / last3.length) : null,
-    lastMonth: lf ? { month: lastFull, operating: round2(lf.operating), net: round2(lf.operating + lf.investing + lf.financing) } : null,
+    lastMonth: lastOperating != null ? { month: lastFull, operating: round2(lastOperating) } : null,
   };
 }
 

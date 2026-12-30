@@ -75,18 +75,17 @@ const PAGES = [
   { href: "/admin/reporting", label: "This week" },
   { href: "/admin/reporting/bookings", label: "Bookings" },
   { href: "/admin/reporting/marketing", label: "Marketing" },
-  { href: "/admin/reporting/money", label: "Money" },
+  { href: "/admin/reporting/money", label: "Financials" },
   { href: "/admin/reporting/members", label: "Members & courses" },
   { href: "/admin/reporting/website", label: "Website" },
   { href: "/admin/reporting/accountant", label: "For the accountant" },
 ];
 
-// The Money section is four pages under one top tab, with its own row.
+// The Financials section is three pages under one top tab, with its own row.
 const MONEY_PAGES = [
-  { href: "/admin/reporting/money", label: "Profit" },
+  { href: "/admin/reporting/money", label: "Profit & cash" },
   { href: "/admin/reporting/money/revenue", label: "Revenue" },
   { href: "/admin/reporting/money/costs", label: "Costs" },
-  { href: "/admin/reporting/money/cash", label: "Cash" },
 ];
 
 /** Page frame: report tabs, title, one-line description, then the content. */
@@ -116,7 +115,7 @@ export function ReportPage({ title, intro, children, tabs = true }: { title: str
         </nav>
       )}
       {showTabs && pathname?.startsWith("/admin/reporting/money") && (
-        <nav className="flex gap-2 overflow-x-auto -mx-1 px-1 pb-1 mb-6" aria-label="Money reports">
+        <nav className="flex gap-2 overflow-x-auto -mx-1 px-1 pb-1 mb-6" aria-label="Financial reports">
           {MONEY_PAGES.map((p) => {
             const active = p.href === "/admin/reporting/money" ? pathname === p.href : pathname?.startsWith(p.href);
             return (
@@ -324,7 +323,7 @@ export function LegendRow({ items }: { items: { label: string; color: string; da
 }
 
 /**
- * How many whole months the Money pages cover. Shared across the four pages
+ * How many whole months the Financials pages cover. Shared across them
  * (sessionStorage) so moving from Profit to Costs keeps the same window.
  * "Year to date" is the whole months of this year, so it is not offered in
  * January, when there are none yet.

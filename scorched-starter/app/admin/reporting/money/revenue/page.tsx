@@ -1,6 +1,6 @@
 "use client";
 
-// Money > Revenue: where the money comes from, what a guest brings in, and
+// Financials > Revenue: where the money comes from, what a guest brings in, and
 // what sells at the counter. Ledger revenue by account and month, online
 // booking guests for per-guest figures, and Square for in-studio sales.
 // Data from /api/admin/reporting/money?part=revenue (lib/reporting/money.ts).

@@ -34,7 +34,7 @@ export default function AccountantPage() {
   return (
     <ReportPage
       title="For the accountant"
-      intro={<>The detail behind the Money page: the full monthly P&L, every account by month, the balance sheet, cash flow, lender coverage and normalized EBITDA. The books themselves are in <Link href="/admin/accounting" className="text-[#884A20] hover:underline">Accounting</Link>.</>}
+      intro={<>The detail behind the Financials pages: the full monthly P&L, every account by month, the balance sheet, cash flow, lender coverage and normalized EBITDA. The books themselves are in <Link href="/admin/accounting" className="text-[#884A20] hover:underline">Accounting</Link>.</>}
     >
       <Filters>
         <ChipGroup options={RANGES} value={months} onChange={setMonths} />
