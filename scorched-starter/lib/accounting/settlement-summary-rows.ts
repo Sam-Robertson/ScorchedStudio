@@ -7,13 +7,14 @@
 import { getSupabase } from "@/lib/supabase";
 import { summarizeSquareOrders, SUMMARY_VERSION, type SettlementSummary, type SquareOrderLike } from "@/lib/accounting/settlement-summary";
 
-export type SummaryRow = { settle_date: string; net_sales: number; summary: SettlementSummary };
+// location is the key in provider_key ("square:orem:2026-08-24").
+export type SummaryRow = { settle_date: string; location: string; net_sales: number; summary: SettlementSummary };
 
 export async function loadSquareSettlementSummaries(start: string | null, end: string | null): Promise<SummaryRow[]> {
   const sb = getSupabase();
   let query = sb
     .from("revenue_settlements")
-    .select("id, settle_date, net_sales, summary:raw->summary")
+    .select("id, provider_key, settle_date, net_sales, summary:raw->summary")
     .eq("provider", "square")
     .order("settle_date");
   if (start) query = query.gte("settle_date", start);
@@ -29,7 +30,7 @@ export async function loadSquareSettlementSummaries(start: string | null, end: s
       if (fullErr) throw new Error(fullErr.message);
       summary = summarizeSquareOrders((full?.orders ?? []) as SquareOrderLike[]);
     }
-    rows.push({ settle_date: r.settle_date, net_sales: Number(r.net_sales), summary });
+    rows.push({ settle_date: r.settle_date, location: String(r.provider_key).split(":")[1] ?? "", net_sales: Number(r.net_sales), summary });
   }
   return rows;
 }

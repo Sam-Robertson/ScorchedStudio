@@ -58,6 +58,9 @@ const REPAIRS: NavPage     = { href: "/admin/requests",    label: "Repairs & sup
 const MEMBERSHIPS: NavPage = { href: "/admin/memberships", label: "Memberships",        icon: Users };
 const STAFF_CODES: NavPage = { href: "/admin/staff-codes", label: "Staff codes",        icon: Tag, also: "Bonuses discount" };
 
+// Location logins only; the admin reaches it from the Inventory page.
+const COUNT_STOCK: NavPage = { href: "/admin/inventory/count", label: "Count stock",       icon: Boxes, also: "Inventory" };
+
 // The full admin's sidebar. Each page appears once, under the thing it is
 // about, and section headings only open and close; they are never links.
 const ADMIN_SECTIONS: NavSection[] = [
@@ -99,7 +102,7 @@ const ADMIN_SECTIONS: NavSection[] = [
 
 // A location's login gets one short flat list. Staff codes shows for the
 // location's manager only, never for the shared counter login.
-const LOCATION_NAV: NavPage[] = [BOOKINGS, WAIVERS, PRINT_QUEUE, REPAIRS, MEMBERSHIPS, STAFF_CODES];
+const LOCATION_NAV: NavPage[] = [BOOKINGS, WAIVERS, PRINT_QUEUE, REPAIRS, COUNT_STOCK, MEMBERSHIPS, STAFF_CODES];
 const LOCATION_PATHS = LOCATION_NAV.map((page) => page.href);
 
 // The social media manager's login (role "marketing"). The API enforces the

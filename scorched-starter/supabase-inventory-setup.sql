@@ -2,9 +2,9 @@
 -- the stock ledger (source of truth for on-hand quantity), purchase orders
 -- (source of truth for lead time), and a single-row settings table.
 --
--- on_hand_qty is deliberately NOT a column here. It's derived at read time as
--- sum(inventory_stock_ledger.delta) per item, so there's no cached value that
--- can drift from the ledger — the ledger IS the on-hand quantity.
+-- on_hand_qty is deliberately NOT a column here. What is left of an item is
+-- sum(inventory_stock_ledger.delta), less what the daily Square settlements
+-- (revenue_settlements) say was sold since its last count. See lib/inventory.ts.
 
 CREATE TABLE IF NOT EXISTS inventory_items (
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -16,11 +16,11 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Stock movements: physical counts (correcting delta to the counted qty),
--- monthly sales (negative delta), and purchase-order receipts when a quantity
--- was recorded. UNIQUE(item_id, reason) makes a re-uploaded sales month
--- detectable (the app checks for an existing row before inserting, and offers
--- to replace it) rather than silently ignored.
+-- Stock movements: physical counts ("count:<time>|<location>|<who>", the delta
+-- that makes that location's sum equal what was counted), deliveries
+-- ("received:<po_id>|<location>") and moves ("moved:<time>|<location>"). Rows
+-- with no location are Orem's. Sales are not stored here. UNIQUE(item_id, reason) keeps a delivery from being
+-- added twice.
 CREATE TABLE IF NOT EXISTS inventory_stock_ledger (
   id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   item_id       UUID NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS inventory_purchase_orders (
 
 CREATE INDEX IF NOT EXISTS inventory_purchase_orders_item_idx ON inventory_purchase_orders (item_id);
 
+-- No longer read by the app (sales rates come from the last 28 and 90 days).
 -- Single-row settings table. tracking_start_date anchors the "all-time daily
 -- average" calculation (total units sold since this date / days elapsed) —
 -- deliberately one global date rather than each item's first sale, so a

@@ -1,542 +1,437 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { vulfMono } from "@/app/fonts";
-import { getAdminToken } from "@/lib/adminAuth";
-import { previousMonthKey } from "@/lib/timezone";
-import { Check, ClipboardCheck, Package, Plus, Truck, Upload, X } from "lucide-react";
-import type { ItemWithStats, SalesUploadResult } from "@/lib/inventory";
+// Inventory: what to order now, what is on its way, and every item with what
+// is left at each location and in all. Counts are entered on ./count. The
+// numbers come from /api/admin/inventory (lib/inventory.ts); order sizes are
+// worked out here so changing "months to cover" is instant.
 
-const inputCls =
-  "rounded-lg border border-black/20 bg-white px-3 py-2 text-sm outline-none focus:border-black/40 w-full";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { ChevronDown, ClipboardCheck, Plus } from "lucide-react";
+import { Card } from "@/components/admin/reporting/ui";
+import { useAdminSession } from "@/lib/adminSession";
+import { todayInDenverYmd } from "@/lib/timezone";
+import {
+  addDaysYmd, COVER_MONTHS, daysLeft, DEFAULT_COVER_MONTHS, needsCount, STALE_COUNT_DAYS, suggestedOrder, type StockStatus,
+} from "@/lib/inventory-rules";
+import type { InventoryReport, StockItem } from "@/lib/inventory";
 
-const STATUS_BADGE: Record<ItemWithStats["status"], string> = {
-  reorder_now: "bg-red-100 text-red-700",
-  ok: "bg-green-100 text-green-700",
-  no_lead_time_data: "bg-neutral-100 text-neutral-500",
+type Loc = "orem" | "slc";
+const PLACES: { key: Loc; short: string; name: string }[] = [
+  { key: "orem", short: "Orem", name: "Orem" },
+  { key: "slc", short: "SLC", name: "Salt Lake City" },
+];
+const placeName = (k: Loc) => PLACES.find((p) => p.key === k)!.name;
+
+const STATUS: Record<StockStatus, { label: string; cls: string }> = {
+  order: { label: "Order now", cls: "bg-red-100 text-red-700" },
+  count: { label: "Needs a count", cls: "bg-amber-100 text-amber-700" },
+  soon: { label: "Order soon", cls: "bg-amber-100 text-amber-700" },
+  ok: { label: "Enough", cls: "bg-green-100 text-green-700" },
+  idle: { label: "Not counted", cls: "bg-neutral-100 text-neutral-600" },
 };
+const STATUS_ORDER: StockStatus[] = ["order", "count", "soon", "ok", "idle"];
+const COVER_KEY = "inventory-cover-months";
+const LOW_DAYS = 14;
 
-const STATUS_LABEL: Record<ItemWithStats["status"], string> = {
-  reorder_now: "Reorder now",
-  ok: "OK",
-  no_lead_time_data: "No lead time data",
-};
+const inputCls = "rounded-lg border border-black/20 bg-white px-3 py-2 text-sm outline-none focus:border-black/40 w-full";
+const primaryBtn = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#884A20] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50 whitespace-nowrap";
+const plainBtn = "inline-flex items-center justify-center gap-1.5 rounded-lg border border-black/20 bg-white px-4 py-2 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 whitespace-nowrap";
+const linkBtn = "text-sm text-neutral-500 underline underline-offset-2 hover:text-neutral-900 disabled:opacity-50";
 
-function round1(n: number): string {
-  return (Math.round(n * 10) / 10).toString();
+const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
+const day = (ymd: string, year = false) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+const stampDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Denver" });
+const ageDays = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+function howLong(days: number): string {
+  if (days < 14) return `${days} day${days === 1 ? "" : "s"}`;
+  if (days < 84) return `${Math.round(days / 7)} weeks`;
+  if (days < 730) return `${Math.round(days / 30)} months`;
+  return `${Math.floor(days / 365)}+ years`;
 }
 
-export default function AdminInventoryPage() {
-  const router = useRouter();
-  const [token, setToken] = useState<string | null>(null);
+/** Sends a change and reloads; returns false (with the message kept) if it failed. */
+type Send = (path: string, method: string, body?: unknown) => Promise<string | null>;
 
-  useEffect(() => {
-    const saved = getAdminToken();
-    if (!saved) { router.replace("/admin"); return; }
-    setToken(saved);
-  }, [router]);
-
-  if (!token) return null;
-  return <InventoryDashboard token={token} />;
-}
-
-function InventoryDashboard({ token }: { token: string }) {
-  const [items, setItems] = useState<ItemWithStats[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function InventoryPage() {
+  const { token } = useAdminSession();
+  const [data, setData] = useState<InventoryReport | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const [showAdd, setShowAdd] = useState(false);
-  const [newItem, setNewItem] = useState({ name: "", sku: "", safety_buffer_units: "7" });
+  const [cover, setCoverState] = useState<number>(DEFAULT_COVER_MONTHS);
   const [adding, setAdding] = useState(false);
+  const [showStopped, setShowStopped] = useState(false);
 
-  const [showUpload, setShowUpload] = useState(false);
-
-  const authHeaders = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-
-  const load = useCallback(() => {
-    setLoading(true);
-    fetch("/api/admin/inventory", { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.json())
-      .then(({ items: list, error: err }) => {
-        if (err) throw new Error(err);
-        setItems(list ?? []);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [token]);
-
-  useEffect(() => { load(); }, [load]);
-
-  async function addItem(e: React.FormEvent) {
-    e.preventDefault();
-    setAdding(true);
-    setError(null);
+  const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/inventory", {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({
-          name: newItem.name,
-          sku: newItem.sku || null,
-          safety_buffer_units: Number(newItem.safety_buffer_units) || 0,
-        }),
-      });
-      const { error: err } = await res.json();
-      if (err) throw new Error(err);
-      setNewItem({ name: "", sku: "", safety_buffer_units: "7" });
-      setShowAdd(false);
-      load();
+      const res = await fetch("/api/admin/inventory", { headers: { Authorization: `Bearer ${token}` } });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error ?? "Could not load inventory");
+      setData(body);
+      setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Add failed");
-    } finally {
-      setAdding(false);
+      setError(e instanceof Error ? e.message : "Could not load inventory");
     }
-  }
+  }, [token]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(COVER_KEY));
+    if ((COVER_MONTHS as readonly number[]).includes(saved)) setCoverState(saved);
+  }, []);
+  const setCover = (m: number) => { setCoverState(m); localStorage.setItem(COVER_KEY, String(m)); };
+
+  const send: Send = useCallback(async (path, method, body) => {
+    try {
+      const res = await fetch(`/api/admin/inventory${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!res.ok) return (await res.json().catch(() => null))?.error ?? "That did not save. Try again.";
+      await load();
+      return null;
+    } catch {
+      return "That did not save. Check the connection and try again.";
+    }
+  }, [token, load]);
+
+  const items = useMemo(() => {
+    const left = (i: StockItem) => daysLeft(i.onHand, i.rate) ?? Infinity;
+    return (data?.items ?? []).filter((i) => i.active)
+      .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || (left(a) === left(b) ? a.name.localeCompare(b.name) : left(a) - left(b)));
+  }, [data]);
+  const stopped = (data?.items ?? []).filter((i) => !i.active);
+  const toOrder = items.filter((i) => i.status === "order");
+  const onTheWay = items.flatMap((i) => i.openOrders.map((o) => ({ item: i, order: o }))).sort((a, b) => a.order.orderDate.localeCompare(b.order.orderDate));
 
   return (
-    <section className="container-px py-12 sm:py-16 max-w-4xl mx-auto">
-      <div className="flex items-end justify-between mb-8 flex-wrap gap-3">
-        <h1 className="h2 font-bold">Inventory</h1>
+    <section className="container-px py-8 max-w-6xl mx-auto">
+      <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+        <div>
+          <h1 className="h2 font-bold">Inventory</h1>
+          <p className="text-sm text-neutral-500 mt-2 max-w-2xl">
+            What is left is each location&apos;s last count, plus deliveries, less what Square has sold since{data?.salesThrough ? ` (through ${day(data.salesThrough)})` : ""}.
+          </p>
+        </div>
         <div className="flex gap-2">
-          <button
-            onClick={() => { setShowUpload((v) => !v); setShowAdd(false); }}
-            className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl border border-black/20 bg-white px-4 py-2.5 text-xs tracking-[0.15em] text-neutral-700 font-semibold hover:bg-neutral-50`}
-          >
-            <Upload className="w-3.5 h-3.5" />
-            UPLOAD SALES
-          </button>
-          <button
-            onClick={() => { setShowAdd((v) => !v); setShowUpload(false); setError(null); }}
-            className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl bg-[#884A20] px-4 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90`}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            ADD ITEM
-          </button>
+          <button type="button" className={plainBtn} aria-expanded={adding} onClick={() => setAdding((v) => !v)}><Plus className="w-4 h-4" aria-hidden /> Add item</button>
+          <Link href="/admin/inventory/count" className={primaryBtn}><ClipboardCheck className="w-4 h-4" aria-hidden /> Count stock</Link>
         </div>
       </div>
 
-      {error && (
-        <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3 mb-6">{error}</p>
-      )}
+      {error && <p role="alert" className="text-sm text-red-600 mb-4">{error}</p>}
+      {!data && !error && <p className="text-sm text-neutral-500">Loading…</p>}
+      {adding && <Card className="mb-6" title="New item"><ItemForm send={send} onDone={() => setAdding(false)} /></Card>}
 
-      {showUpload && (
-        <UploadSalesPanel token={token} onDone={() => { setShowUpload(false); load(); }} onCancel={() => setShowUpload(false)} />
-      )}
+      {data && (
+        <>
+          <Card
+            className="mb-6"
+            title="Order now"
+            action={toOrder.length > 0 && (
+              <label className="flex items-center gap-2 text-sm text-neutral-600">
+                Order enough for
+                <select className="rounded-lg border border-black/20 bg-white px-2 py-1 text-sm" value={cover} onChange={(e) => setCover(Number(e.target.value))}>
+                  {COVER_MONTHS.map((m) => <option key={m} value={m}>{m} months</option>)}
+                </select>
+              </label>
+            )}
+            note={toOrder.length > 0 ? `The amount covers the wait for delivery and then ${cover} months of sales, less what you have and what is on its way.` : undefined}
+          >
+            {toOrder.length === 0
+              ? <p className="text-sm text-neutral-600">Nothing needs ordering{items.some((i) => i.status === "count") ? " among the items with a good count. Some still need counting, below." : "."}</p>
+              : <ul>{toOrder.map((i) => <OrderRow key={i.id} item={i} suggested={suggestedOrder(i, cover)} send={send} />)}</ul>}
+          </Card>
 
-      {showAdd && (
-        <div className="rounded-2xl border border-[#884A20]/30 bg-[#F6E4E1]/40 p-5 sm:p-6 mb-6">
-          <p className={`${vulfMono.className} font-bold text-sm mb-4`}>New Item</p>
-          <form onSubmit={addItem} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-1">
-                <label className="block text-xs text-neutral-500 mb-1">Name</label>
-                <input
-                  className={inputCls}
-                  placeholder="e.g. Coaster Set"
-                  value={newItem.name}
-                  onChange={(e) => setNewItem((s) => ({ ...s, name: e.target.value }))}
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">SKU (optional)</label>
-                <input
-                  className={inputCls}
-                  value={newItem.sku}
-                  onChange={(e) => setNewItem((s) => ({ ...s, sku: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Safety buffer (units)</label>
-                <input
-                  className={inputCls}
-                  type="number"
-                  min="0"
-                  value={newItem.safety_buffer_units}
-                  onChange={(e) => setNewItem((s) => ({ ...s, safety_buffer_units: e.target.value }))}
-                />
-              </div>
+          {onTheWay.length > 0 && (
+            <Card className="mb-6" title="On the way">
+              <ul>{onTheWay.map(({ item, order }) => <OnTheWayRow key={order.id} item={item} order={order} send={send} />)}</ul>
+            </Card>
+          )}
+
+          <Card title="Everything" note={`Soonest to run out first. A location's number turns red when it has under ${LOW_DAYS} days left there.`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-xs text-neutral-500 text-right">
+                    <th className="font-normal text-left py-2 pr-3">Item</th>
+                    {PLACES.map((p) => <th key={p.key} className="font-normal px-3 py-2 hidden sm:table-cell">{p.short}</th>)}
+                    <th className="font-normal px-3 py-2">Total</th>
+                    <th className="font-normal px-3 py-2 hidden md:table-cell">Sold a month</th>
+                    <th className="font-normal px-3 py-2 hidden sm:table-cell">Lasts</th>
+                    <th className="font-normal px-3 py-2 hidden lg:table-cell">Last count</th>
+                    <th className="font-normal py-2 pl-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody>{items.map((i) => <ItemRow key={i.id} item={i} send={send} />)}</tbody>
+              </table>
             </div>
-            <div className="flex gap-3">
-              <button
-                type="submit"
-                disabled={adding}
-                className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl bg-[#519A70] px-5 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90 disabled:opacity-60`}
-              >
-                <Check className="w-3.5 h-3.5" />
-                {adding ? "SAVING…" : "SAVE"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAdd(false)}
-                className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl border border-black/20 bg-white px-5 py-2.5 text-xs tracking-[0.15em] text-neutral-600 font-semibold hover:bg-neutral-50`}
-              >
-                <X className="w-3.5 h-3.5" />
-                CANCEL
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            {items.length === 0 && <p className="text-sm text-neutral-500 py-4">No items yet. Add the first one above.</p>}
+          </Card>
 
-      {loading ? (
-        <div className="flex items-center gap-2 text-sm text-neutral-400 py-16 justify-center">
-          <span className="inline-block w-4 h-4 border-2 border-neutral-300 border-t-neutral-600 rounded-full animate-spin" />
-          Loading inventory…
-        </div>
-      ) : items.length === 0 ? (
-        <p className="text-sm text-neutral-400 py-16 text-center">No items yet. Add one to get started.</p>
-      ) : (
-        <div className="space-y-3">
-          {items.map((item) => (
-            <ItemCard key={item.id} item={item} token={token} onChanged={load} />
-          ))}
-        </div>
+          {stopped.length > 0 && (
+            <div className="mt-4">
+              <button type="button" className={linkBtn} aria-expanded={showStopped} onClick={() => setShowStopped((v) => !v)}>
+                {showStopped ? "Hide" : "Show"} {stopped.length} item{stopped.length === 1 ? "" : "s"} no longer tracked
+              </button>
+              {showStopped && (
+                <ul className="mt-2 max-w-md">
+                  {stopped.map((i) => (
+                    <li key={i.id} className="flex justify-between gap-4 py-2 text-sm border-t border-black/5">
+                      <span className="text-neutral-700">{i.name}</span>
+                      <ActionButton className={linkBtn} run={() => send(`/${i.id}`, "PATCH", { active: true })}>Track again</ActionButton>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </>
       )}
     </section>
   );
 }
 
-// ── Item card ─────────────────────────────────────────────────────────────────
+// ── Order now ─────────────────────────────────────────────────────────────────
 
-function ItemCard({ item, token, onChanged }: { item: ItemWithStats; token: string; onChanged: () => void }) {
-  const authHeaders = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [editing, setEditing] = useState(false);
-  const [editState, setEditState] = useState({
-    name: item.name,
-    sku: item.sku ?? "",
-    safety_buffer_units: String(item.safety_buffer_units),
-  });
-
-  const [showCount, setShowCount] = useState(false);
-  const [countValue, setCountValue] = useState("");
-
-  const [showPo, setShowPo] = useState(false);
-  const [poForm, setPoForm] = useState({ order_date: "", quantity_ordered: "", notes: "" });
-
-  const [receivingId, setReceivingId] = useState<string | null>(null);
-  const [arrivalDate, setArrivalDate] = useState("");
-
-  async function saveEdit() {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/admin/inventory/${item.id}`, {
-        method: "PATCH",
-        headers: authHeaders,
-        body: JSON.stringify({
-          name: editState.name,
-          sku: editState.sku || null,
-          safety_buffer_units: Number(editState.safety_buffer_units) || 0,
-        }),
-      });
-      const { error: err } = await res.json();
-      if (err) throw new Error(err);
-      setEditing(false);
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Save failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitCount(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/admin/inventory/${item.id}/count`, {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({ countedQty: Number(countValue) }),
-      });
-      const { error: err } = await res.json();
-      if (err) throw new Error(err);
-      setShowCount(false);
-      setCountValue("");
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Count failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitPo(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/admin/inventory/purchase-orders", {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({
-          item_id: item.id,
-          order_date: poForm.order_date,
-          quantity_ordered: poForm.quantity_ordered ? Number(poForm.quantity_ordered) : null,
-          notes: poForm.notes || null,
-        }),
-      });
-      const { error: err } = await res.json();
-      if (err) throw new Error(err);
-      setShowPo(false);
-      setPoForm({ order_date: "", quantity_ordered: "", notes: "" });
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Logging order failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function markReceived(poId: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/admin/inventory/purchase-orders/${poId}`, {
-        method: "PATCH",
-        headers: authHeaders,
-        body: JSON.stringify({ arrival_date: arrivalDate }),
-      });
-      const { error: err } = await res.json();
-      if (err) throw new Error(err);
-      setReceivingId(null);
-      setArrivalDate("");
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to mark received");
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function OrderRow({ item, suggested, send }: { item: StockItem; suggested: number; send: Send }) {
+  const [open, setOpen] = useState(false);
+  const left = daysLeft(item.onHand, item.rate);
   return (
-    <div className="rounded-2xl border border-black/10 bg-white p-4 sm:p-5 shadow-sm">
-      {editing ? (
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input className={inputCls} value={editState.name} onChange={(e) => setEditState((s) => ({ ...s, name: e.target.value }))} />
-            <input className={inputCls} placeholder="SKU" value={editState.sku} onChange={(e) => setEditState((s) => ({ ...s, sku: e.target.value }))} />
-            <input className={inputCls} type="number" min="0" value={editState.safety_buffer_units} onChange={(e) => setEditState((s) => ({ ...s, safety_buffer_units: e.target.value }))} />
-          </div>
-          <div className="flex gap-3">
-            <button onClick={saveEdit} disabled={busy} className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl bg-[#519A70] px-4 py-2 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90 disabled:opacity-60`}>
-              <Check className="w-3.5 h-3.5" /> SAVE
-            </button>
-            <button onClick={() => setEditing(false)} className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl border border-black/20 bg-white px-4 py-2 text-xs tracking-[0.15em] text-neutral-600 font-semibold hover:bg-neutral-50`}>
-              <X className="w-3.5 h-3.5" /> CANCEL
-            </button>
-          </div>
+    <li className="border-t border-black/5 first:border-t-0 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-semibold text-neutral-900">{item.name}</p>
+          <p className="text-sm text-neutral-600">
+            {n0(item.onHand ?? 0)} left{left != null && <>, gone in about {howLong(left)} (around {day(addDaysYmd(todayInDenverYmd(), left))})</>}. Delivery takes {item.leadIsAssumed ? "about 60 days (a guess until you log one)" : `${n0(item.leadDays)} days`}.
+            {item.incoming > 0 && ` ${n0(item.incoming)} on the way.`}
+          </p>
         </div>
-      ) : (
-        <>
-          <div className="flex items-start justify-between gap-3 flex-wrap">
-            <div>
-              <div className="flex items-center gap-2">
-                <p className={`${vulfMono.className} font-bold text-sm`}>{item.name}</p>
-                {item.sku && <span className="text-xs text-neutral-400">{item.sku}</span>}
-              </div>
-              <span className={`inline-block mt-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_BADGE[item.status]}`}>
-                {STATUS_LABEL[item.status]}
-              </span>
-            </div>
-            <button onClick={() => setEditing(true)} className={`${vulfMono.className} text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-700`}>
-              Edit
-            </button>
+        <div className="flex items-center gap-4">
+          {suggested > 0 && <p className="text-sm text-neutral-600">Order <span className="text-lg font-bold tabular-nums text-neutral-900">{n0(suggested)}</span></p>}
+          <button type="button" className={plainBtn} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Cancel" : "I ordered it"}</button>
+        </div>
+      </div>
+      {open && <OrderForm item={item} suggested={suggested} send={send} onDone={() => setOpen(false)} />}
+    </li>
+  );
+}
+
+function OrderForm({ item, suggested, send, onDone }: { item: StockItem; suggested?: number; send: Send; onDone: () => void }) {
+  const [qty, setQty] = useState(suggested ? String(suggested) : "");
+  const [date, setDate] = useState(todayInDenverYmd());
+  return (
+    <SendForm label="Save order" onDone={onDone} run={() => send("/purchase-orders", "POST", { item_id: item.id, order_date: date, quantity_ordered: Number(qty) })}>
+      <Field label="How many"><input className={inputCls} type="number" inputMode="numeric" min="1" step="1" required value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+      <Field label="Ordered on"><input className={inputCls} type="date" required max={todayInDenverYmd()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+    </SendForm>
+  );
+}
+
+// ── On the way ────────────────────────────────────────────────────────────────
+
+function OnTheWayRow({ item, order, send }: { item: StockItem; order: StockItem["openOrders"][number]; send: Send }) {
+  const [mode, setMode] = useState<"receive" | "remove" | null>(null);
+  const [date, setDate] = useState(todayInDenverYmd());
+  const [qty, setQty] = useState<Record<Loc, string>>({ orem: order.quantity ? String(order.quantity) : "", slc: "" });
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <li className="border-t border-black/5 first:border-t-0 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-semibold text-neutral-900">{order.quantity ? `${n0(order.quantity)} × ` : ""}{item.name}</p>
+          <p className="text-sm text-neutral-600">Ordered {day(order.orderDate, true)}, due around {day(addDaysYmd(order.orderDate, Math.round(item.leadDays)))}.{order.notes ? ` ${order.notes}` : ""}</p>
+        </div>
+        {mode == null && (
+          <div className="flex items-center gap-4">
+            <button type="button" className={linkBtn} onClick={() => setMode("remove")}>Remove</button>
+            <button type="button" className={plainBtn} onClick={() => setMode("receive")}>It arrived</button>
           </div>
-
-          <div className={`${vulfMono.className} mt-4 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs`}>
-            <Stat label="On hand" value={String(item.on_hand_qty)} />
-            <Stat label={`${item.prior_month_key} avg/day`} value={item.prior_month_units_sold === null ? "no data" : round1(item.prior_month_daily_avg)} />
-            <Stat label="All-time avg/day" value={round1(item.all_time_daily_avg)} />
-            <Stat label="Lead time" value={item.lead_time_days === null ? "—" : `${round1(item.lead_time_days)}d`} />
-            <Stat label="Reorder point" value={item.reorder_point === null ? "—" : String(item.reorder_point)} />
+        )}
+        {mode === "remove" && (
+          <div className="flex items-center gap-4 text-sm">
+            <span className="text-neutral-700">Remove this order?</span>
+            <button type="button" className={linkBtn} onClick={() => setMode(null)}>Keep it</button>
+            <ActionButton className={plainBtn} run={async () => { const e = await send(`/purchase-orders/${order.id}`, "DELETE"); setProblem(e); return e; }}>Remove</ActionButton>
           </div>
-
-          {item.open_purchase_orders.length > 0 && (
-            <div className="mt-4 space-y-2">
-              {item.open_purchase_orders.map((po) => (
-                <div key={po.id} className={`${vulfMono.className} flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-xs`}>
-                  <span className="text-amber-800">
-                    Ordered {po.order_date}{po.quantity_ordered ? ` — qty ${po.quantity_ordered}` : ""} — in transit
-                  </span>
-                  {receivingId === po.id ? (
-                    <div className="flex items-center gap-2">
-                      <input type="date" className="rounded border border-black/20 px-2 py-1 text-xs" value={arrivalDate} onChange={(e) => setArrivalDate(e.target.value)} />
-                      <button onClick={() => markReceived(po.id)} disabled={busy || !arrivalDate} className="rounded bg-[#519A70] text-white px-2 py-1 disabled:opacity-60">Save</button>
-                      <button onClick={() => setReceivingId(null)} className="text-neutral-400">Cancel</button>
-                    </div>
-                  ) : (
-                    <button onClick={() => setReceivingId(po.id)} className="underline underline-offset-2 text-amber-800 hover:opacity-70">
-                      Mark received
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {error && <p className="text-xs text-red-600 mt-3">{error}</p>}
-
-          <div className="flex gap-2 mt-4 flex-wrap">
-            <button onClick={() => { setShowCount((v) => !v); setShowPo(false); }} className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl border border-black/20 bg-white px-3 py-2 text-xs tracking-[0.1em] text-neutral-700 font-semibold hover:bg-neutral-50`}>
-              <ClipboardCheck className="w-3.5 h-3.5" /> RECORD COUNT
-            </button>
-            <button onClick={() => { setShowPo((v) => !v); setShowCount(false); }} className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl border border-black/20 bg-white px-3 py-2 text-xs tracking-[0.1em] text-neutral-700 font-semibold hover:bg-neutral-50`}>
-              <Truck className="w-3.5 h-3.5" /> LOG PURCHASE ORDER
-            </button>
-          </div>
-
-          {showCount && (
-            <form onSubmit={submitCount} className="mt-3 flex items-end gap-3">
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Counted quantity</label>
-                <input className={inputCls} type="number" min="0" value={countValue} onChange={(e) => setCountValue(e.target.value)} required autoFocus />
-              </div>
-              <button type="submit" disabled={busy} className={`${vulfMono.className} rounded-xl bg-[#519A70] px-4 py-2 text-xs text-white font-semibold hover:opacity-90 disabled:opacity-60`}>
-                Save
-              </button>
-            </form>
-          )}
-
-          {showPo && (
-            <form onSubmit={submitPo} className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Order date</label>
-                <input className={inputCls} type="date" value={poForm.order_date} onChange={(e) => setPoForm((s) => ({ ...s, order_date: e.target.value }))} required />
-              </div>
-              <div>
-                <label className="block text-xs text-neutral-500 mb-1">Quantity ordered (optional)</label>
-                <input className={inputCls} type="number" min="1" value={poForm.quantity_ordered} onChange={(e) => setPoForm((s) => ({ ...s, quantity_ordered: e.target.value }))} />
-              </div>
-              <button type="submit" disabled={busy} className={`${vulfMono.className} rounded-xl bg-[#519A70] px-4 py-2 text-xs text-white font-semibold hover:opacity-90 disabled:opacity-60`}>
-                Save
-              </button>
-            </form>
-          )}
-        </>
+        )}
+      </div>
+      {problem && <p role="alert" className="text-sm text-red-600 mt-2">{problem}</p>}
+      {mode === "receive" && (
+        <SendForm label="Add to stock" onDone={() => setMode(null)} onCancel={() => setMode(null)}
+          run={() => send(`/purchase-orders/${order.id}`, "PATCH", { arrival_date: date, orem: Number(qty.orem) || 0, slc: Number(qty.slc) || 0 })}>
+          {PLACES.map((p) => (
+            <Field key={p.key} label={`Went to ${p.name}`}><input className={inputCls} type="number" inputMode="numeric" min="0" step="1" placeholder="0" value={qty[p.key]} onChange={(e) => setQty((q) => ({ ...q, [p.key]: e.target.value }))} /></Field>
+          ))}
+          <Field label="Arrived on"><input className={inputCls} type="date" required min={order.orderDate} max={todayInDenverYmd()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+        </SendForm>
       )}
-    </div>
+    </li>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <p className="text-neutral-400">{label}</p>
-      <p className="text-sm font-bold text-neutral-800 mt-0.5">{value}</p>
-    </div>
-  );
+// ── Everything ────────────────────────────────────────────────────────────────
+
+function PlaceStock({ item, place }: { item: StockItem; place: Loc }) {
+  const p = item.places[place];
+  if (p.onHand == null) return <span className={needsCount(p) ? "text-amber-700" : "text-neutral-400"}>{needsCount(p) ? "count it" : "–"}</span>;
+  if (p.onHand < 0) return <span className="text-amber-700">count it</span>;
+  const left = daysLeft(p.onHand, p.rate);
+  return <span className={left != null && left < LOW_DAYS ? "text-red-600 font-semibold" : ""}>{n0(p.onHand)}</span>;
 }
 
-// ── Upload sales panel ────────────────────────────────────────────────────────
-
-function UploadSalesPanel({ token, onDone, onCancel }: { token: string; onDone: () => void; onCancel: () => void }) {
-  const [monthKey, setMonthKey] = useState(previousMonthKey());
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Exclude<SalesUploadResult, { status: "error" }> | null>(null);
-
-  async function submit(replace: boolean) {
-    if (!file) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const csvText = await file.text();
-      const res = await fetch("/api/admin/inventory/sales-upload", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ monthKey, csvText, replace }),
-      });
-      const data: SalesUploadResult | { error: string } = await res.json();
-      if ("error" in data) throw new Error(data.error);
-      if (data.status === "error") throw new Error(data.message);
-      setResult(data);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function ItemRow({ item, send }: { item: StockItem; send: Send }) {
+  const [open, setOpen] = useState(false);
+  const left = item.status === "count" ? null : daysLeft(item.onHand, item.rate);
+  const counted = PLACES.flatMap((p) => item.places[p.key].countedAt ?? []).sort()[0]; // the older of the two
   return (
-    <div className="rounded-2xl border border-[#884A20]/30 bg-[#F6E4E1]/40 p-5 sm:p-6 mb-6">
-      <p className={`${vulfMono.className} font-bold text-sm mb-4`}>Upload Monthly Sales</p>
-      <p className="text-xs text-neutral-500 mb-4">
-        Use Square&apos;s Item Sales Summary report (not the detailed transaction report).
-      </p>
-
-      {!result ? (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-neutral-500 mb-1">Month</label>
-              <input className={inputCls} type="month" value={monthKey} onChange={(e) => setMonthKey(e.target.value)} />
-            </div>
-            <div>
-              <label className="block text-xs text-neutral-500 mb-1">CSV file</label>
-              <input className={inputCls} type="file" accept=".csv" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-            </div>
-          </div>
-          {error && <p className="text-xs text-red-600">{error}</p>}
-          <div className="flex gap-3">
-            <button
-              onClick={() => submit(false)}
-              disabled={busy || !file}
-              className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl bg-[#519A70] px-5 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90 disabled:opacity-60`}
-            >
-              <Upload className="w-3.5 h-3.5" />
-              {busy ? "UPLOADING…" : "UPLOAD"}
-            </button>
-            <button onClick={onCancel} className={`${vulfMono.className} flex items-center gap-1.5 rounded-xl border border-black/20 bg-white px-5 py-2.5 text-xs tracking-[0.15em] text-neutral-600 font-semibold hover:bg-neutral-50`}>
-              <X className="w-3.5 h-3.5" /> CANCEL
-            </button>
-          </div>
-        </div>
-      ) : result.status === "conflict" ? (
-        <div className="space-y-4">
-          <p className="text-sm text-amber-800 bg-amber-50 rounded-lg px-4 py-3">
-            {result.monthKey} has already been uploaded. Uploading again will replace those numbers with this file&apos;s.
-          </p>
-          <div className="flex gap-3">
-            <button
-              onClick={() => submit(true)}
-              disabled={busy}
-              className={`${vulfMono.className} rounded-xl bg-[#884A20] px-5 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90 disabled:opacity-60`}
-            >
-              {busy ? "REPLACING…" : "REPLACE"}
-            </button>
-            <button onClick={onCancel} className={`${vulfMono.className} rounded-xl border border-black/20 bg-white px-5 py-2.5 text-xs tracking-[0.15em] text-neutral-600 font-semibold hover:bg-neutral-50`}>
-              CANCEL
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <p className="text-sm text-green-700 bg-green-50 rounded-lg px-4 py-3">
-            Applied {result.applied.length} item{result.applied.length === 1 ? "" : "s"} for {result.monthKey}.
-          </p>
-          {result.unmatched.length > 0 && (
-            <div className="text-xs text-neutral-600">
-              <p className="font-semibold mb-1 flex items-center gap-1.5"><Package className="w-3.5 h-3.5" /> Not in your inventory catalog (skipped):</p>
-              <ul className="list-disc pl-5 space-y-0.5">
-                {result.unmatched.map((u) => (
-                  <li key={u.name}>{u.name} ({u.netUnits} sold)</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <button onClick={onDone} className={`${vulfMono.className} rounded-xl bg-[#519A70] px-5 py-2.5 text-xs tracking-[0.15em] text-white font-semibold hover:opacity-90`}>
-            DONE
+    <>
+      <tr className="border-t border-black/5 text-right tabular-nums text-neutral-700">
+        <td className="text-left py-2.5 pr-3">
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`inline-flex items-center gap-1.5 text-left text-neutral-900 hover:underline ${open ? "font-semibold" : ""}`}>
+            {item.name}<ChevronDown className={`w-3.5 h-3.5 shrink-0 text-neutral-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
           </button>
+          <span className="block sm:hidden text-xs text-neutral-500 mt-0.5">
+            {PLACES.map((p, i) => <span key={p.key}>{i > 0 && " · "}{p.short} <PlaceStock item={item} place={p.key} /></span>)}
+          </span>
+        </td>
+        {PLACES.map((p) => <td key={p.key} className="px-3 hidden sm:table-cell"><PlaceStock item={item} place={p.key} /></td>)}
+        <td className="px-3 font-semibold text-neutral-900">{item.onHand == null ? "–" : n0(item.onHand)}</td>
+        <td className="px-3 hidden md:table-cell">{item.rate > 0 ? n0(item.rate * 30) : "–"}</td>
+        <td className="px-3 hidden sm:table-cell whitespace-nowrap">{left == null ? "–" : howLong(left)}</td>
+        <td className={`px-3 hidden lg:table-cell whitespace-nowrap ${counted && ageDays(counted) > STALE_COUNT_DAYS ? "text-amber-700" : ""}`}>{counted ? stampDay(counted) : "never"}</td>
+        <td className="pl-3"><span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${STATUS[item.status].cls}`}>{STATUS[item.status].label}</span></td>
+      </tr>
+      {open && <tr><td colSpan={8} className="pb-5"><ItemDetail item={item} send={send} /></td></tr>}
+    </>
+  );
+}
+
+function ItemDetail({ item, send }: { item: StockItem; send: Send }) {
+  const [mode, setMode] = useState<"order" | "move" | "edit" | "stop" | null>(null);
+  const close = () => setMode(null);
+  return (
+    <div className="rounded-lg bg-neutral-50 p-4 text-left">
+      <div className="grid gap-6 md:grid-cols-2">
+        <div className="text-sm text-neutral-700 space-y-1.5">
+          {PLACES.map((p) => {
+            const s = item.places[p.key];
+            return (
+              <p key={p.key}>
+                <span className="font-semibold text-neutral-900">{p.name}:</span>{" "}
+                {s.onHand == null ? "never counted." : <>{n0(s.onHand)} left{s.countedAt ? `, counted ${stampDay(s.countedAt)}` : ", not counted yet"}, {n0(s.soldSinceCount)} sold since.</>}
+                {s.onHand != null && s.onHand < 0 && " More has sold than was counted, so a delivery or a count is missing."}
+              </p>
+            );
+          })}
+          <p>Delivery takes {item.leadIsAssumed ? "about 60 days (a guess until an order arrives)" : `${n0(item.leadDays)} days on average`}. Keeping {n0(item.safety)} spare.</p>
+          {!item.everSold && <p className="text-amber-700">Square has not sold anything called exactly &ldquo;{item.name}&rdquo; lately. If it is still for sale, make the names match.</p>}
+          {item.sku && <p>SKU {item.sku}</p>}
+        </div>
+        <div>
+          <p className="text-sm font-semibold text-neutral-900 mb-1">History</p>
+          {item.history.length === 0 ? <p className="text-sm text-neutral-500">No counts or deliveries yet.</p> : (
+            <ul className="text-sm text-neutral-700 space-y-1">
+              {item.history.map((h, i) => (
+                <li key={i} className="flex justify-between gap-4">
+                  <span>{h.kind === "count" ? `Counted ${n0(h.quantity)} in ${placeName(h.location)}` : h.kind === "delivery" ? `${n0(h.quantity)} delivered to ${placeName(h.location)}` : `${n0(Math.abs(h.quantity))} moved ${h.quantity < 0 ? "out of" : "to"} ${placeName(h.location)}`}</span>
+                  <span className="text-neutral-500 whitespace-nowrap">{stampDay(h.at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+      {mode == null && (
+        <div className="flex flex-wrap gap-x-5 gap-y-2 mt-4">
+          <button type="button" className={linkBtn} onClick={() => setMode("order")}>Log an order</button>
+          <button type="button" className={linkBtn} onClick={() => setMode("move")}>Move between locations</button>
+          <button type="button" className={linkBtn} onClick={() => setMode("edit")}>Edit</button>
+          <button type="button" className={linkBtn} onClick={() => setMode("stop")}>Stop tracking</button>
         </div>
       )}
+      {mode === "order" && <OrderForm item={item} send={send} onDone={close} />}
+      {mode === "move" && <MoveForm item={item} send={send} onDone={close} />}
+      {mode === "edit" && <ItemForm item={item} send={send} onDone={close} />}
+      {mode === "stop" && (
+        <div className="flex flex-wrap items-center gap-4 mt-4 text-sm">
+          <span className="text-neutral-700">Take {item.name} off this page and the count sheets? Its history is kept.</span>
+          <button type="button" className={linkBtn} onClick={close}>Keep it</button>
+          <ActionButton className={plainBtn} run={() => send(`/${item.id}`, "PATCH", { active: false })}>Stop tracking</ActionButton>
+        </div>
+      )}
+      {mode != null && mode !== "stop" && <button type="button" className={`${linkBtn} mt-3`} onClick={close}>Cancel</button>}
     </div>
+  );
+}
+
+function MoveForm({ item, send, onDone }: { item: StockItem; send: Send; onDone: () => void }) {
+  const [from, setFrom] = useState<Loc>("orem");
+  const [qty, setQty] = useState("");
+  const to: Loc = from === "orem" ? "slc" : "orem";
+  return (
+    <SendForm label="Move" onDone={onDone} run={() => send("/moves", "POST", { item_id: item.id, from, to, quantity: Number(qty) })}>
+      <Field label="Direction">
+        <select className={inputCls} value={from} onChange={(e) => setFrom(e.target.value as Loc)}>
+          <option value="orem">Orem to Salt Lake City</option>
+          <option value="slc">Salt Lake City to Orem</option>
+        </select>
+      </Field>
+      <Field label="How many"><input className={inputCls} type="number" inputMode="numeric" min="1" step="1" max={Math.max(0, item.places[from].onHand ?? 0)} required value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+    </SendForm>
+  );
+}
+
+function ItemForm({ item, send, onDone }: { item?: StockItem; send: Send; onDone: () => void }) {
+  const [name, setName] = useState(item?.name ?? "");
+  const [sku, setSku] = useState(item?.sku ?? "");
+  const [safety, setSafety] = useState(String(item?.safety ?? 7));
+  return (
+    <SendForm label={item ? "Save" : "Add item"} onDone={onDone} run={() => send(item ? `/${item.id}` : "", item ? "PATCH" : "POST", { name, sku: sku || null, safety_buffer_units: Number(safety) })}>
+      <Field label="Name, exactly as in Square"><input className={inputCls} required value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="SKU (optional)"><input className={inputCls} value={sku} onChange={(e) => setSku(e.target.value)} /></Field>
+      <Field label="Spares to always keep"><input className={inputCls} type="number" inputMode="numeric" min="0" step="1" required value={safety} onChange={(e) => setSafety(e.target.value)} /></Field>
+    </SendForm>
+  );
+}
+
+// ── Form pieces ───────────────────────────────────────────────────────────────
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="block text-xs text-neutral-600 w-full sm:w-48"><span className="block mb-1">{label}</span>{children}</label>;
+}
+
+function SendForm({ label, run, onDone, onCancel, children }: { label: string; run: () => Promise<string | null>; onDone: () => void; onCancel?: () => void; children: React.ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <form
+      className="mt-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        const err = await run();
+        setBusy(false);
+        setProblem(err);
+        if (!err) onDone();
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        {children}
+        <button type="submit" disabled={busy} className={primaryBtn}>{busy ? "Saving…" : label}</button>
+        {onCancel && <button type="button" className={`${linkBtn} py-2`} onClick={onCancel}>Cancel</button>}
+      </div>
+      {problem && <p role="alert" className="text-sm text-red-600 mt-2">{problem}</p>}
+    </form>
+  );
+}
+
+function ActionButton({ run, className, children }: { run: () => Promise<string | null>; className: string; children: React.ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <>
+      <button type="button" disabled={busy} className={className} onClick={async () => { setBusy(true); setProblem(await run()); setBusy(false); }}>{children}</button>
+      {problem && <span role="alert" className="text-sm text-red-600">{problem}</span>}
+    </>
   );
 }
