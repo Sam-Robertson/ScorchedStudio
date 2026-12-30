@@ -71,6 +71,7 @@ export function fmtShiftTime(iso: string | null) {
 // lib/accounting/revenue-job.ts (server-only, so it can't be imported here).
 const SQUARE_LOCATIONS: Record<string, { key: "orem" | "slc"; name: string }> = {
   L09CTRSJRPFWY: { key: "orem", name: "Orem" },
+  LMS374DMDYN8S: { key: "slc", name: "Salt Lake City" },
 };
 
 export function shiftLocation(shift: Pick<ScheduleShiftWithStaff, "square_location_id">) {

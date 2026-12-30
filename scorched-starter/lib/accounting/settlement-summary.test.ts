@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { summarizeSquareOrders } from "./settlement-summary.ts";
+import { mergeByDate, summarizeSquareOrders } from "./settlement-summary.ts";
 
 test("summarizeSquareOrders counts completed orders, skips gift cards, and spots admissions", () => {
   const s = summarizeSquareOrders([
@@ -28,4 +28,18 @@ test("paidOutsideSquare is true only when every tender is OTHER", async () => {
   assert.equal(paidOutsideSquare({ tenders: [{ type: "OTHER" }, { type: "CARD" }] }), false);
   assert.equal(paidOutsideSquare({ tenders: [] }), false); // $0 orders carry no tender
   assert.equal(paidOutsideSquare({}), false);
+});
+
+test("mergeByDate adds two locations on the same day and leaves other days alone", () => {
+  const day = (name: string, quantity: string, amount: number) => summarizeSquareOrders([{ state: "COMPLETED", line_items: [{ name, quantity, gross_sales_money: { amount } }] }]);
+  const rows = mergeByDate([
+    { settle_date: "2027-01-02", net_sales: 10.1, summary: day("Cup", "1", 1010) },
+    { settle_date: "2027-01-02", net_sales: 20.2, summary: day("Cup", "2", 2020) },
+    { settle_date: "2027-01-03", net_sales: 5, summary: day("Plate", "1", 500) },
+  ]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].net_sales, 30.3);
+  assert.equal(rows[0].summary.orders, 2);
+  assert.deepEqual(rows[0].summary.itemQty, { Cup: 3 });
+  assert.deepEqual(rows[1].summary.itemQty, { Plate: 1 });
 });

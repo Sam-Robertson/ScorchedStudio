@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ClipboardCheck, Plus } from "lucide-react";
 import { Card } from "@/components/admin/reporting/ui";
+import { SuppliesToBuy } from "@/components/admin/Supplies";
 import { useAdminSession } from "@/lib/adminSession";
 import { todayInDenverYmd } from "@/lib/timezone";
 import {
@@ -147,6 +148,8 @@ export default function InventoryPage() {
               <ul>{onTheWay.map(({ item, order }) => <OnTheWayRow key={order.id} item={item} order={order} send={send} />)}</ul>
             </Card>
           )}
+
+          <SuppliesToBuy />
 
           <Card title="Everything" note={`Soonest to run out first. A location's number turns red when it has under ${LOW_DAYS} days left there.`}>
             <div className="overflow-x-auto">

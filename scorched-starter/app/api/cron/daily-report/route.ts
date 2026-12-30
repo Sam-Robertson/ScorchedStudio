@@ -1,9 +1,12 @@
 // app/api/cron/daily-report/route.ts
 // Called by Vercel Cron at 3:00 AM UTC (≈ 9 PM MDT / 8 PM MST).
 // Sends a summary of bookings created today to contact@scorchedstudio.com.
+// Also sends the reorder email (lib/reorder-alert.ts) here, because the plan
+// allows only two cron jobs and both are taken.
 
 import { NextRequest } from "next/server";
 import { Resend } from "resend";
+import { sendReorderEmail } from "@/lib/reorder-alert";
 import { getSupabase } from "@/lib/supabase";
 import { denverDayRangeUTC, yesterdayInDenverYmd } from "@/lib/timezone";
 
@@ -33,6 +36,16 @@ export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
   if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  // First, and on its own: a quiet booking day returns early below, and
+  // neither email should stop the other.
+  let reorder: unknown;
+  try {
+    reorder = await sendReorderEmail();
+  } catch (e) {
+    console.error("REORDER_EMAIL_ERROR", e);
+    reorder = { sent: false, error: true };
   }
 
   // Yesterday's Denver day, whole and finished. The cron fires at 08:00 UTC,
@@ -73,7 +86,7 @@ export async function GET(req: NextRequest) {
   // Skip sending if nothing happened today
   if (confirmed.length === 0 && cancelled.length === 0) {
     console.log(`DAILY_REPORT: No activity on ${reportYmd}, skipping email.`);
-    return Response.json({ sent: false, reason: "No activity" });
+    return Response.json({ sent: false, reason: "No activity", reorder });
   }
 
   // Build booking rows HTML
@@ -175,5 +188,5 @@ export async function GET(req: NextRequest) {
   });
 
   console.log(`DAILY_REPORT: Sent — ${confirmed.length} confirmed, ${cancelled.length} cancelled`);
-  return Response.json({ sent: true, confirmed: confirmed.length, cancelled: cancelled.length });
+  return Response.json({ sent: true, confirmed: confirmed.length, cancelled: cancelled.length, reorder });
 }

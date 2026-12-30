@@ -14,6 +14,7 @@
 // item name) is the honest substitute.
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/admin-session";
+import { mergeByDate } from "@/lib/accounting/settlement-summary";
 import { loadSquareSettlementSummaries } from "@/lib/accounting/settlement-summary-rows";
 
 const DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -22,7 +23,8 @@ export async function GET(req: NextRequest) {
   if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const { searchParams } = new URL(req.url);
-    const rows = await loadSquareSettlementSummaries(searchParams.get("start"), searchParams.get("end"));
+    // Both studios added together, so a day is one row.
+    const rows = mergeByDate(await loadSquareSettlementSummaries(searchParams.get("start"), searchParams.get("end")));
 
     const daily = rows.map((r) => ({ date: r.settle_date, netSales: r.net_sales }));
 

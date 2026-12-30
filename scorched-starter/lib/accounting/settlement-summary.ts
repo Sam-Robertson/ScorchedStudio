@@ -43,6 +43,37 @@ export function paidOutsideSquare(order: { tenders?: { type?: string }[] }): boo
 
 export const SUMMARY_VERSION = 1 as const;
 
+const addCounts = (a: Record<string, number>, b: Record<string, number>) => {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = (out[k] ?? 0) + v;
+  return out;
+};
+
+/** One row per day, with the locations added together. Rows come in date order. */
+export function mergeByDate<T extends { settle_date: string; net_sales: number; summary: SettlementSummary }>(rows: T[]): { settle_date: string; net_sales: number; summary: SettlementSummary }[] {
+  const days = new Map<string, { settle_date: string; net_sales: number; summary: SettlementSummary }>();
+  for (const { settle_date, net_sales, summary: b } of rows) {
+    const day = days.get(settle_date);
+    if (!day) { days.set(settle_date, { settle_date, net_sales, summary: b }); continue; }
+    const a = day.summary;
+    days.set(settle_date, {
+      settle_date,
+      net_sales: Math.round((day.net_sales + net_sales) * 100) / 100,
+      summary: {
+        v: a.v,
+        orders: a.orders + b.orders,
+        items: Math.round((a.items + b.items) * 100) / 100,
+        grossCents: a.grossCents + b.grossCents,
+        itemRevenueCents: addCounts(a.itemRevenueCents, b.itemRevenueCents),
+        itemQty: addCounts(a.itemQty, b.itemQty),
+        admissionOrders: a.admissionOrders + b.admissionOrders,
+        admissionSeats: a.admissionSeats + b.admissionSeats,
+      },
+    });
+  }
+  return [...days.values()];
+}
+
 export function summarizeSquareOrders(orders: SquareOrderLike[] | undefined): SettlementSummary {
   const s: SettlementSummary = { v: SUMMARY_VERSION, orders: 0, items: 0, grossCents: 0, itemRevenueCents: {}, itemQty: {}, admissionOrders: 0, admissionSeats: 0 };
   for (const order of orders ?? []) {

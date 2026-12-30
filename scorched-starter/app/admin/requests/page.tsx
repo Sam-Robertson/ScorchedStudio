@@ -6,6 +6,7 @@ import { vulfMono } from "@/app/fonts";
 import { getAdminToken } from "@/lib/adminAuth";
 import { useAdminSession } from "@/lib/adminSession";
 import LocationFilter from "@/components/admin/LocationFilter";
+import { SuppliesList } from "@/components/admin/Supplies";
 import { Check, Inbox, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import type { EquipmentReportRecord } from "@/lib/supabase";
 
@@ -62,7 +63,7 @@ export default function AdminRequestsPage() {
 }
 
 function RequestsDashboard({ token }: { token: string }) {
-  const { role } = useAdminSession();
+  const { role, location } = useAdminSession();
   const [reports, setReports] = useState<EquipmentReportRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +80,8 @@ function RequestsDashboard({ token }: { token: string }) {
       .then((r) => r.json())
       .then((data) => {
         if (data?.error) throw new Error(data.error);
-        setReports(data);
+        // Supplies have their own list above, so their rows stay out of this one.
+        setReports((data as EquipmentReportRecord[]).filter((r) => !r.supply_id));
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load"))
       .finally(() => setLoading(false));
@@ -144,7 +146,7 @@ function RequestsDashboard({ token }: { token: string }) {
 
   return (
     <section className="container-px py-12 sm:py-16 max-w-3xl mx-auto">
-      <div className="flex items-end justify-between mb-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
         <div>
           <p className="eyebrow text-brand mb-2">Admin</p>
           <h1 className="h2 font-bold">Repairs &amp; supplies</h1>
@@ -183,6 +185,8 @@ function RequestsDashboard({ token }: { token: string }) {
           }}
         />
       )}
+
+      <SuppliesList locations={location ? [location] : locationFilter ? [locationFilter] : ["orem", "slc"]} />
 
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-neutral-400 py-16 justify-center">

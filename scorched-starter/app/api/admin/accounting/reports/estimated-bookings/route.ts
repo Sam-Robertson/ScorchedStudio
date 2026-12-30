@@ -8,13 +8,15 @@
 // by month and drop anything on/after the real launch date themselves.
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/admin-session";
+import { mergeByDate } from "@/lib/accounting/settlement-summary";
 import { loadSquareSettlementSummaries } from "@/lib/accounting/settlement-summary-rows";
 
 export async function GET(req: NextRequest) {
   if (!requireAdmin(req)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const { searchParams } = new URL(req.url);
-    const rows = await loadSquareSettlementSummaries(searchParams.get("start"), searchParams.get("end"));
+    // Both studios added together, so a day is one row.
+    const rows = mergeByDate(await loadSquareSettlementSummaries(searchParams.get("start"), searchParams.get("end")));
     const daily = rows
       .filter((r) => r.summary.admissionOrders > 0)
       .map((r) => ({ date: r.settle_date, orders: r.summary.admissionOrders, seats: r.summary.admissionSeats }));

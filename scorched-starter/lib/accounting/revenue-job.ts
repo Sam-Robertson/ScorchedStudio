@@ -11,10 +11,10 @@ import { getStripeDailySettlement } from "@/lib/stripe-revenue";
 import { revenueSettlement } from "@/lib/accounting/templates";
 import { paidOutsideSquare, summarizeSquareOrders } from "@/lib/accounting/settlement-summary";
 
-// Only one Square location exists today (Orem). SLC gets a second entry
-// here once it opens and has its own Square location.
+// Each studio's Square location. lib/shift-days.ts keeps a copy for the client.
 export const SQUARE_LOCATION_MAP: Record<string, string> = {
   L09CTRSJRPFWY: "orem",
+  LMS374DMDYN8S: "slc",
 };
 
 // Stripe bookings carry a `location` in PaymentIntent metadata, but reading

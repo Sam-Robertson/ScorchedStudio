@@ -218,6 +218,7 @@ export type EquipmentReportRecord = {
   updated_at: string;
   resolved_at: string | null;
   location: "orem" | "slc";
+  supply_id?: string | null; // set when it is a supply marked Low or Out (lib/supplies.ts)
 };
 
 export type StaffRecord = {
